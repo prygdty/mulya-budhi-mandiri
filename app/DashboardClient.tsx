@@ -119,6 +119,11 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
   const [searchQuery, setSearchQuery] = useState('') 
   const [selectedResortFilter, setSelectedResortFilter] = useState<string | null>(null)
 
+  // STATE UNTUK DROPDOWN RESORT DI FORM TRANSAKSI & PINJAMAN
+  const [resortTransaksiForm, setResortTransaksiForm] = useState<string>('')
+  const [resortPinjamForm, setResortPinjamForm] = useState<string>('')
+  const [resortBayarForm, setResortBayarForm] = useState<string>('')
+
   const daftarAnggotaAktif = initialAnggota.filter((a) => a.statusAnggota !== 'Keluar')
   const daftarAnggotaKeluar = initialAnggota.filter((a) => a.statusAnggota === 'Keluar')
   
@@ -154,10 +159,15 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
     
     const totalPeminjam = allActiveLoans.length
     const totalSisaPokok = allActiveLoans.reduce((sum, p) => sum + p.sisaPinjaman, 0)
-    const targetJasaPerBulan = allActiveLoans.reduce((sum, p) => sum + Math.round(p.jumlahPinjaman * (p.bungaPersen/100)), 0)
-    const totalPendapatanJasa = allLoansEver.reduce((sum, p) => sum + (p.jasaTerbayar || 0), 0)
     
-    const totalTunggakan = allActiveLoans.reduce((sum, p) => sum + hitungTunggakanJasa(p), 0)
+    // Target Jasa: Total ekspektasi jasa per bulan dari SEMUA pinjaman (Aktif + Lunas)
+    const targetJasa = allLoansEver.reduce((sum, p) => {
+       const jasaPerBulan = Math.round(p.jumlahPinjaman * (p.bungaPersen/100));
+       return sum + (jasaPerBulan * p.tenorBulan);
+    }, 0)
+
+    // Target Penalti: Dihitung dari pinjaman aktif yang telat
+    const targetPenalti = allActiveLoans.reduce((sum, p) => sum + hitungTunggakanJasa(p), 0)
 
     return {
       resortName,
@@ -165,9 +175,8 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
       totalSimpanan,
       totalPeminjam,
       totalSisaPokok,
-      targetJasaPerBulan,
-      totalPendapatanJasa,
-      totalTunggakan
+      targetJasa,
+      targetPenalti
     }
   }).filter(r => r.jumlahAnggota > 0)
 
@@ -197,7 +206,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
 
   // Form Pinjaman
   const todayStr = new Date().toISOString().slice(0, 10)
-  const [peminjamIdForm, setPeminjamIdForm] = useState<string>(daftarAnggotaAktif[0]?.id || '')
+  const [peminjamIdForm, setPeminjamIdForm] = useState<string>('')
   const [simPinjaman, setSimPinjaman] = useState<number>(5000000)
   const [paketTenor, setPaketTenor] = useState<string>('12-2.5')
   const [tglPencairanForm, setTglPencairanForm] = useState<string>(todayStr)
@@ -232,6 +241,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
       namaAnggota: a.namaLengkap,
       noAnggota: a.noAnggota,
       alamatAnggota: a.alamat,
+      resortAnggota: a.resort // Perlu untuk filter
     }))
   )
   const semuaPinjamanAktif = semuaPinjaman.filter((p: any) => p.status === 'Aktif')
@@ -681,8 +691,8 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                       <div className="flex justify-between"><span className="text-slate-500">Total Sisa Pokok Hutang:</span><strong className="text-amber-700">Rp {r.totalSisaPokok.toLocaleString('id-ID')}</strong></div>
                       <div className="flex justify-between"><span className="text-slate-500">Peminjam Aktif:</span><strong>{r.totalPeminjam} Orang</strong></div>
                       <div className="pt-2 border-t border-slate-100 mt-2">
-                        <div className="flex justify-between text-xs"><span className="text-slate-500">Target Jasa / Bulan:</span><strong className="text-blue-700">Rp {r.targetJasaPerBulan.toLocaleString('id-ID')}</strong></div>
-                        <div className="flex justify-between text-xs"><span className="text-slate-500">Total Jasa Diterima:</span><strong className="text-slate-800">Rp {r.totalPendapatanJasa.toLocaleString('id-ID')}</strong></div>
+                        <div className="flex justify-between text-xs"><span className="text-slate-500">Target Jasa:</span><strong className="text-slate-800">Rp {r.targetJasa.toLocaleString('id-ID')}</strong></div>
+                        <div className="flex justify-between text-xs"><span className="text-slate-500">Target Penalti:</span><strong className="text-blue-700">Rp {r.targetPenalti.toLocaleString('id-ID')}</strong></div>
                       </div>
                       {/* Peringatan Nunggak Resort */}
                       {r.totalTunggakan > 0 && (
@@ -937,12 +947,22 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                     <CreditCard className="w-5 h-5 text-emerald-700" /> Pencairan Pinjaman Baru
                   </h2>
                   <form action={ajukanPinjaman} className="space-y-4">
+                    <div className="grid grid-cols-1 gap-3 border-b border-slate-100 pb-3 mb-3">
+                      <div>
+                        <label className="block text-xs font-bold text-emerald-700 mb-1">Filter Resort (Opsional)</label>
+                        <select value={resortPinjamForm} onChange={(e) => { setResortPinjamForm(e.target.value); setPeminjamIdForm('') }} className="w-full border border-emerald-200 bg-emerald-50 rounded-lg px-3 py-2 text-sm text-emerald-900">
+                          <option value="">-- Semua Resort --</option>
+                          {daftarResortMode.map((r, i) => (<option key={i} value={r}>{r}</option>))}
+                        </select>
+                      </div>
+                    </div>
+
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-sm font-medium text-slate-700 mb-1">Pilih Anggota Aktif</label>
                         <select name="anggotaId" value={peminjamIdForm} onChange={(e) => setPeminjamIdForm(e.target.value)} required className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
                           <option value="">-- Pilih Anggota --</option>
-                          {daftarAnggotaAktif.map((a) => (
+                          {daftarAnggotaAktif.filter(a => resortPinjamForm ? a.resort === resortPinjamForm : true).map((a) => (
                             <option key={a.id} value={a.id}>{a.noAnggota} - {a.namaLengkap}</option>
                           ))}
                         </select>
@@ -983,11 +1003,21 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                     <Receipt className="w-5 h-5 text-amber-600" /> Pembayaran Angsuran Terpisah
                   </h2>
                   <form action={bayarAngsuran} className="space-y-4">
+                    <div className="grid grid-cols-1 gap-3 border-b border-slate-100 pb-3 mb-3">
+                      <div>
+                        <label className="block text-xs font-bold text-amber-700 mb-1">Filter Resort (Opsional)</label>
+                        <select value={resortBayarForm} onChange={(e) => { setResortBayarForm(e.target.value); setSelectedPinjamanBayarId(''); setInputBayarPokok(0); setInputBayarJasa(0); }} className="w-full border border-amber-200 bg-amber-50 rounded-lg px-3 py-2 text-sm text-amber-900">
+                          <option value="">-- Semua Resort --</option>
+                          {daftarResortMode.map((r, i) => (<option key={i} value={r}>{r}</option>))}
+                        </select>
+                      </div>
+                    </div>
+
                     <div>
                       <label className="block text-sm font-medium text-slate-700 mb-1">Pilih Pinjaman Aktif</label>
                       <select name="pinjamanId" value={selectedPinjamanBayarId} onChange={(e) => handlePilihPinjamanBayar(e.target.value)} required className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
                         <option value="">-- Pilih Pinjaman Anggota --</option>
-                        {semuaPinjamanAktif.map((p: any) => (<option key={p.id} value={p.id}>{p.noAnggota} - {p.namaAnggota} (Sisa Pokok: Rp{p.sisaPinjaman.toLocaleString('id-ID')})</option>))}
+                        {semuaPinjamanAktif.filter((p:any) => resortBayarForm ? p.resortAnggota === resortBayarForm : true).map((p: any) => (<option key={p.id} value={p.id}>{p.noAnggota} - {p.namaAnggota} (Sisa Pokok: Rp{p.sisaPinjaman.toLocaleString('id-ID')})</option>))}
                       </select>
                     </div>
 
@@ -1048,7 +1078,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                     return (
                       <tr key={p.id} className={`transition ${p.status === 'Lunas' ? 'bg-slate-50 opacity-75' : 'hover:bg-emerald-50'}`}>
                         <td className="py-3 px-4 font-mono text-xs cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>{new Date(p.tglPencairan).toLocaleDateString('id-ID')}</td>
-                        <td className="py-3 px-4 font-bold text-emerald-900 cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>{p.noAnggota} - {p.namaAnggota}</td>
+                        <td className="py-3 px-4 font-bold text-emerald-900 cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>{p.noAnggota} - {p.namaAnggota} <span className="text-[10px] text-slate-500 font-normal ml-1">({p.resortAnggota})</span></td>
                         <td className="py-3 px-4 text-right cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>Rp {p.jumlahPinjaman.toLocaleString('id-ID')}</td>
                         <td className="py-3 px-4 text-center cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>{p.tenorBulan} Bln ({p.bungaPersen}%)</td>
                         
@@ -1137,7 +1167,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                 <select value={selectedAnggotaId} onChange={(e) => setSelectedAnggotaId(e.target.value)} className="border border-slate-300 rounded-lg px-3 py-2 text-sm w-full md:w-64">
                   <option value="">-- Pilih Anggota --</option>
                   {initialAnggota.map((a) => (
-                    <option key={a.id} value={a.id}>{a.noAnggota} - {a.namaLengkap}</option>
+                    <option key={a.id} value={a.id}>{a.noAnggota} - {a.namaLengkap} ({a.resort})</option>
                   ))}
                 </select>
               </div>
@@ -1336,12 +1366,22 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                   <PlusCircle className="w-5 h-5 text-emerald-600" /> Input Setoran / Penarikan Simpanan
                 </h2>
                 <form action={transaksiSimpanan} className="space-y-4">
+                  <div className="grid grid-cols-1 gap-3 border-b border-slate-100 pb-3 mb-3">
+                    <div>
+                      <label className="block text-xs font-bold text-emerald-700 mb-1">Filter Resort (Opsional)</label>
+                      <select value={resortTransaksiForm} onChange={(e) => setResortTransaksiForm(e.target.value)} className="w-full border border-emerald-200 bg-emerald-50 rounded-lg px-3 py-2 text-sm text-emerald-900">
+                        <option value="">-- Semua Resort --</option>
+                        {daftarResortMode.map((r, i) => (<option key={i} value={r}>{r}</option>))}
+                      </select>
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-sm font-medium text-slate-700 mb-1">Pilih Anggota Aktif</label>
                       <select name="anggotaId" required className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
                         <option value="">-- Pilih Anggota --</option>
-                        {daftarAnggotaAktif.map((a) => (
+                        {daftarAnggotaAktif.filter(a => resortTransaksiForm ? a.resort === resortTransaksiForm : true).map((a) => (
                           <option key={a.id} value={a.id}>{a.noAnggota} - {a.namaLengkap}</option>
                         ))}
                       </select>

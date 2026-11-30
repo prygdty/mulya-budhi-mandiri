@@ -32,15 +32,18 @@ export async function tambahAnggota(formData: FormData) {
   const resort = formData.get('resort') as string
   const sukarelaAwal = Number(formData.get('simpananSukarela') || 0)
 
-  // 1. Cek apakah Nomor Anggota sudah ada di database
-  const cekAnggota = await prisma.anggota.findUnique({
-    where: { noAnggota: noAnggota }
+  // VALIDASI BARU: Cek No Anggota di Resort yang SAMA
+  const cekAnggotaDiResortSama = await prisma.anggota.findFirst({
+    where: { 
+      noAnggota: noAnggota,
+      resort: resort 
+    }
   })
-  if (cekAnggota) {
-    return { error: `GAGAL! Nomor Anggota "${noAnggota}" sudah digunakan oleh orang lain. Silakan gunakan nomor urut yang berbeda.` }
+  if (cekAnggotaDiResortSama) {
+    return { error: `GAGAL! Nomor Anggota "${noAnggota}" sudah terdaftar di "${resort}". Silakan gunakan nomor urut lain untuk resort ini.` }
   }
 
-  // 2. Cek apakah Nomor KTP (NIK) sudah ada di database
+  // Cek apakah Nomor KTP (NIK) sudah ada di database (Global)
   const cekKtp = await prisma.anggota.findUnique({
     where: { noKtp: noKtp }
   })
@@ -327,63 +330,42 @@ export async function bayarAngsuran(formData: FormData) {
 
 export async function hapusAnggotaPermanen(formData: FormData) {
   const anggotaId = formData.get('anggotaId') as string
-  
   await prisma.anggota.delete({
     where: { id: anggotaId },
   })
-
   revalidatePath('/')
 }
 
-
-// =========================================================================
-// FUNGSI BARU: MENGHAPUS RIWAYAT PINJAMAN SECARA PERMANEN
-// =========================================================================
 export async function hapusRiwayatPinjaman(formData: FormData) {
   const pinjamanId = formData.get('pinjamanId') as string
-
-  // Karena di schema.prisma kita sudah menyetel 'onDelete: Cascade' 
-  // pada model PembayaranAngsuran, menghapus Pinjaman ini akan otomatis 
-  // menghapus SELURUH riwayat angsuran yang menempel padanya.
   await prisma.pinjaman.delete({
     where: { id: pinjamanId },
   })
-
   revalidatePath('/')
 }
 
-// =========================================================================
-// FUNGSI BARU: MENGHAPUS SATU BARIS MUTASI BUKU SIMPANAN & MENGHITUNG ULANG
-// =========================================================================
 export async function hapusRiwayatSimpanan(formData: FormData) {
   const bukuTabunganId = formData.get('bukuTabunganId') as string
   const anggotaId = formData.get('anggotaId') as string
 
-  // 1. Ambil data mutasi yang mau dihapus untuk tahu isinya
   const mutasiYgDihapus = await prisma.bukuTabungan.findUnique({
     where: { id: bukuTabunganId }
   })
-  
   if (!mutasiYgDihapus) return;
 
-  // 2. Hapus baris mutasi tersebut dari database
   await prisma.bukuTabungan.delete({
     where: { id: bukuTabunganId },
   })
 
-  // 3. Kita harus menghitung ulang saldo tabungan anggota ini (Pokok, Wajib, Sukarela, Lain)
-  // karena kalau dihapus manual tanpa perhitungan ulang, saldo akhirnya akan jadi kacau.
   const semuaMutasi = await prisma.bukuTabungan.findMany({
     where: { anggotaId: anggotaId },
-    orderBy: { tgl: 'asc' }, // Urutkan dari yang paling lama
+    orderBy: { tgl: 'asc' }, 
   })
 
   let totalPokok = 0
   let totalWajib = 0
   let totalSukarela = 0
 
-  // Logika membaca history keterangan untuk menyusun ulang saldo 
-  // yang sebenarnya (Sesuai dengan logika parseRincianSimpanan)
   for (let i = 0; i < semuaMutasi.length; i++) {
     const row = semuaMutasi[i]
     const match = row.keterangan?.match(/\(Pokok:(\d+)\|Wajib:(\d+)\|Sukarela:(\d+)\|Lain:(\d+)\)/)
@@ -405,18 +387,15 @@ export async function hapusRiwayatSimpanan(formData: FormData) {
     }
 
     if (row.debet > 0) {
-      // Jika penarikan
       totalPokok -= curPokok
       totalWajib -= curWajib
       totalSukarela -= curSukarela
     } else {
-      // Jika setoran
       totalPokok += curPokok
       totalWajib += curWajib
       totalSukarela += curSukarela
     }
 
-    // Update saldo kumulatif di baris mutasi ini
     const saldoBerjalan = totalPokok + totalWajib + totalSukarela
     await prisma.bukuTabungan.update({
       where: { id: row.id },
@@ -424,7 +403,6 @@ export async function hapusRiwayatSimpanan(formData: FormData) {
     })
   }
 
-  // 4. Update total saldo akhir di tabel Profil Anggota
   await prisma.anggota.update({
     where: { id: anggotaId },
     data: {
@@ -437,24 +415,18 @@ export async function hapusRiwayatSimpanan(formData: FormData) {
   revalidatePath('/')
 }
 
-// =========================================================================
-// FUNGSI BARU: MENGHAPUS 1X TRANSAKSI ANGSURAN & MENGHITUNG ULANG HUTANG
-// =========================================================================
 export async function hapusRiwayatAngsuran(formData: FormData) {
   const angsuranId = formData.get('angsuranId') as string
   const pinjamanId = formData.get('pinjamanId') as string
 
-  // 1. Ambil data angsuran yang mau dihapus beserta data pinjaman induknya
   const angsuran = await prisma.pembayaranAngsuran.findUnique({ 
     where: { id: angsuranId }, 
     include: { pinjaman: true } 
   })
   if(!angsuran) return;
   
-  // 2. Hapus baris angsuran tersebut
   await prisma.pembayaranAngsuran.delete({ where: { id: angsuranId } })
 
-  // 3. Hitung ulang total sisa pokok dan jasa yang sudah dibayar dari sisa riwayat yang ada
   const sisaAngsuran = await prisma.pembayaranAngsuran.findMany({ where: { pinjamanId } })
   const totalPokokDibayar = sisaAngsuran.reduce((acc, curr) => acc + curr.bayarPokok, 0)
   const totalJasaDibayar = sisaAngsuran.reduce((acc, curr) => acc + curr.bayarJasa, 0)
@@ -462,7 +434,6 @@ export async function hapusRiwayatAngsuran(formData: FormData) {
   const sisaPokokBaru = Math.max(0, angsuran.pinjaman.jumlahPinjaman - totalPokokDibayar)
   const statusBaru = sisaPokokBaru === 0 ? 'Lunas' : 'Aktif'
 
-  // 4. Update data pinjaman dan status anggota
   await prisma.pinjaman.update({
     where: { id: pinjamanId },
     data: { sisaPinjaman: sisaPokokBaru, jasaTerbayar: totalJasaDibayar, status: statusBaru }

@@ -10,7 +10,7 @@ datasource db {
 
 model Anggota {
   id               String         @id @default(uuid())
-  noAnggota        String         @unique
+  noAnggota        String         // <-- 1. @unique DIHAPUS DARI SINI
   namaLengkap      String
   noKtp            String         @unique
   alamat           String
@@ -23,6 +23,8 @@ model Anggota {
   statusPinjaman   String         @default("Tidak Ada")
   bukuTabungan     BukuTabungan[]
   pinjaman         Pinjaman[]
+
+  @@unique([noAnggota, resort]) // <-- 2. DITAMBAHKAN DI SINI (Kombinasi No Anggota + Resort harus unik)
 }
 
 model BukuTabungan {
@@ -42,7 +44,7 @@ model Pinjaman {
   anggotaId              String
   anggota                Anggota              @relation(fields: [anggotaId], references: [id], onDelete: Cascade)
   jumlahPinjaman         Float                // Pokok Pinjaman Awal
-  tenorBulan             Int                  // 3, 5, 8, 10, 12, 15, 24 bulan
+  tenorBulan             Int                  // 3, 5, 8, 10, 12, 15, 16, 18, 20, 24 bulan
   bungaPersen            Float                // 2.5% atau 2%
   setoranSimpanan2Persen Float                // 2% diambil dari saldo simpanan
   sisaPinjaman           Float                // Sisa Pokok Hutang (Bunga Putus)

@@ -12,6 +12,9 @@ export const OPSI_TENOR_PINJAMAN = [
   { id: '10-2.5', tenor: 10, bunga: 2.5, label: '10 Bulan - Jasa 2,5% / bln' },
   { id: '12-2.5', tenor: 12, bunga: 2.5, label: '12 Bulan - Jasa 2,5% / bln' },
   { id: '15-2.5', tenor: 15, bunga: 2.5, label: '15 Bulan - Jasa 2,5% / bln' },
+  { id: '16-2.5', tenor: 16, bunga: 2.5, label: '16 Bulan - Jasa 2,5% / bln' },
+  { id: '18-2.5', tenor: 18, bunga: 2.5, label: '18 Bulan - Jasa 2,5% / bln' },
+  { id: '20-2.5', tenor: 20, bunga: 2.5, label: '20 Bulan - Jasa 2,5% / bln' },
   { id: '24-2.5', tenor: 24, bunga: 2.5, label: '24 Bulan - Jasa 2,5% / bln' },
   { id: '24-2.0', tenor: 24, bunga: 2.0, label: '24 Bulan Khusus - Jasa 2% / bln' },
 ]
