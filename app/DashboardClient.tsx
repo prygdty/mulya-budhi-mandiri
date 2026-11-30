@@ -119,10 +119,11 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
   const [searchQuery, setSearchQuery] = useState('') 
   const [selectedResortFilter, setSelectedResortFilter] = useState<string | null>(null)
 
-  // STATE UNTUK DROPDOWN RESORT DI FORM TRANSAKSI & PINJAMAN
+  // STATE UNTUK DROPDOWN RESORT DI FORM TRANSAKSI, PINJAMAN & BUKU TABUNGAN
   const [resortTransaksiForm, setResortTransaksiForm] = useState<string>('')
   const [resortPinjamForm, setResortPinjamForm] = useState<string>('')
   const [resortBayarForm, setResortBayarForm] = useState<string>('')
+  const [resortBukuForm, setResortBukuForm] = useState<string>('') // <-- STATE BARU UNTUK BUKU
 
   const daftarAnggotaAktif = initialAnggota.filter((a) => a.statusAnggota !== 'Keluar')
   const daftarAnggotaKeluar = initialAnggota.filter((a) => a.statusAnggota === 'Keluar')
@@ -166,7 +167,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
        return sum + (jasaPerBulan * p.tenorBulan);
     }, 0)
 
-    // Target Penalti: Dihitung dari pinjaman aktif yang telat
+    // Target Penalti / Jasa per Bulan: Dihitung dari pinjaman aktif yang telat
     const targetPenalti = allActiveLoans.reduce((sum, p) => sum + hitungTunggakanJasa(p), 0)
     
     // Total Tunggakan (Sama dengan Target Penalti, tapi ditambahkan agar typescript tidak error)
@@ -179,8 +180,8 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
       totalPeminjam,
       totalSisaPokok,
       targetJasa,
-      targetPenalti,
-      totalTunggakan // <--- PERBAIKAN: Menambahkan totalTunggakan ke dalam objek
+      targetPenalti, // Tetap dipakai tapi dirender dengan teks berbeda di UI
+      totalTunggakan 
     }
   }).filter(r => r.jumlahAnggota > 0)
 
@@ -696,7 +697,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                       <div className="flex justify-between"><span className="text-slate-500">Peminjam Aktif:</span><strong>{r.totalPeminjam} Orang</strong></div>
                       <div className="pt-2 border-t border-slate-100 mt-2">
                         <div className="flex justify-between text-xs"><span className="text-slate-500">Target Jasa:</span><strong className="text-slate-800">Rp {r.targetJasa.toLocaleString('id-ID')}</strong></div>
-                        <div className="flex justify-between text-xs"><span className="text-slate-500">Target Penalti:</span><strong className="text-blue-700">Rp {r.targetPenalti.toLocaleString('id-ID')}</strong></div>
+                        <div className="flex justify-between text-xs"><span className="text-slate-500">Target Jasa / Bulan:</span><strong className="text-blue-700">Rp {r.targetPenalti.toLocaleString('id-ID')}</strong></div>
                       </div>
                       {/* Peringatan Nunggak Resort */}
                       {r.totalTunggakan > 0 && (
@@ -1166,16 +1167,27 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
         {activeTab === 'BUKU_TABUNGAN' && (
           <div className="space-y-6">
             <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 flex flex-wrap justify-between items-center gap-4 print:hidden">
-              <div className="flex items-center gap-3 w-full md:w-auto">
-                <label className="text-sm font-semibold text-slate-700">Pilih Anggota:</label>
+              
+              {/* FILTER RESORT BUKU SIMPANAN */}
+              <div className="flex flex-col gap-1 w-full md:w-auto">
+                <label className="text-xs font-bold text-emerald-700">Filter Resort (Opsional)</label>
+                <select value={resortBukuForm} onChange={(e) => { setResortBukuForm(e.target.value); setSelectedAnggotaId('') }} className="w-full md:w-48 border border-emerald-200 bg-emerald-50 rounded-lg px-3 py-2 text-sm text-emerald-900">
+                  <option value="">-- Semua Resort --</option>
+                  {daftarResortMode.map((r, i) => (<option key={i} value={r}>{r}</option>))}
+                </select>
+              </div>
+
+              <div className="flex flex-col gap-1 w-full md:w-auto">
+                <label className="text-xs font-bold text-slate-700">Pilih Anggota:</label>
                 <select value={selectedAnggotaId} onChange={(e) => setSelectedAnggotaId(e.target.value)} className="border border-slate-300 rounded-lg px-3 py-2 text-sm w-full md:w-64">
                   <option value="">-- Pilih Anggota --</option>
-                  {initialAnggota.map((a) => (
+                  {initialAnggota.filter(a => resortBukuForm ? a.resort === resortBukuForm : true).map((a) => (
                     <option key={a.id} value={a.id}>{a.noAnggota} - {a.namaLengkap} ({a.resort})</option>
                   ))}
                 </select>
               </div>
-              <div className="flex items-center gap-2">
+              
+              <div className="flex items-center gap-2 mt-4 md:mt-0">
                 {anggotaTerpilih && (
                   <button onClick={() => exportSatuAnggotaCSV(anggotaTerpilih)} className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 px-3 py-2 rounded-lg text-sm font-semibold"><Download className="w-4 h-4" /> Unduh CSV Buku Ini</button>
                 )}
@@ -1497,14 +1509,16 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                       const jumlahSetoran = (ang.bayarPokok || 0) + (ang.bayarJasa || 0);
                       runningJasaPaid += (ang.bayarJasa || 0);
                       
+                      // Hitung selisih bulan dari tanggal pencairan dan tanggal bayar baris ini
                       const tglBayar = new Date(ang.tglBayar);
                       let blnDiff = (tglBayar.getFullYear() - tglPencairan.getFullYear()) * 12 + (tglBayar.getMonth() - tglPencairan.getMonth());
                       
+                      // Jika bayarnya mendahului tanggal pencairan di bulan tersebut, kurangi 1
                       if (tglBayar.getDate() < tglPencairan.getDate()) {
                         blnDiff -= 1;
                       }
                       
-                      let bulanTarget = Math.max(1, blnDiff); 
+                      let bulanTarget = Math.max(1, blnDiff); // Minimal menarget 1 bulan
                       bulanTarget = Math.min(bulanTarget, kartuPinjamanModal.tenorBulan);
                       
                       const cumulativeTargetJasa = targetJasaBulanan * bulanTarget; 
