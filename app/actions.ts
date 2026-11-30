@@ -446,3 +446,99 @@ export async function hapusRiwayatAngsuran(formData: FormData) {
 
   revalidatePath('/')
 }
+
+// Fungsi Baru: Tambah Jasa 0,5% ke Satu Anggota Saja
+export async function tambahJasaSatuAnggota(formData: FormData) {
+  const anggotaId = formData.get('anggotaId') as string;
+  const anggota = await prisma.anggota.findUnique({ where: { id: anggotaId } });
+  
+  if (!anggota || anggota.simpananSukarela <= 0) return;
+
+  const bunga = Math.round(anggota.simpananSukarela * ATURAN_KOPERASI.BUNGA_SUKARELA_BULANAN);
+  if (bunga <= 0) return;
+
+  const saldoLama = anggota.simpananPokok + anggota.simpananWajib + anggota.simpananSukarela;
+  const saldoBaru = saldoLama + bunga;
+
+  await prisma.$transaction([
+    prisma.anggota.update({
+      where: { id: anggota.id },
+      data: { simpananSukarela: { increment: bunga } },
+    }),
+    prisma.bukuTabungan.create({
+      data: {
+        anggotaId: anggota.id,
+        sandi: 'JASA_05',
+        debet: 0,
+        kredit: bunga,
+        saldo: saldoBaru,
+        keterangan: `Jasa Simpanan 0,5% (Manual) (Pokok:0|Wajib:0|Sukarela:${bunga}|Lain:0)`,
+      },
+    }),
+  ]);
+
+  revalidatePath('/');
+}
+
+// Fungsi Baru: Hapus Jasa 0,5% Terakhir dari Satu Anggota
+export async function hapusJasaSatuAnggota(formData: FormData) {
+  const anggotaId = formData.get('anggotaId') as string;
+  
+  // Cari transaksi Jasa 0,5% (sandi JASA_05) yang paling terakhir
+  const transaksiJasaTerakhir = await prisma.bukuTabungan.findFirst({
+    where: { 
+      anggotaId: anggotaId, 
+      sandi: 'JASA_05' 
+    },
+    orderBy: { tgl: 'desc' }
+  });
+
+  if (!transaksiJasaTerakhir) return; // Tidak ada jasa yang bisa dihapus
+
+  const nominalBungaDihapus = transaksiJasaTerakhir.kredit;
+
+  await prisma.bukuTabungan.delete({
+    where: { id: transaksiJasaTerakhir.id },
+  });
+
+  // Hitung ulang saldo setelah transaksi dihapus
+  const semuaMutasi = await prisma.bukuTabungan.findMany({
+    where: { anggotaId: anggotaId },
+    orderBy: { tgl: 'asc' }, 
+  });
+
+  let totalPokok = 0, totalWajib = 0, totalSukarela = 0;
+
+  for (const row of semuaMutasi) {
+    const match = row.keterangan?.match(/\(Pokok:(\d+)\|Wajib:(\d+)\|Sukarela:(\d+)\|Lain:(\d+)\)/);
+    let curPokok = 0, curWajib = 0, curSukarela = 0;
+
+    if (match) {
+      curPokok = Number(match[1]); curWajib = Number(match[2]); curSukarela = Number(match[3]);
+    } else if (row.keterangan?.includes('Setoran Awal')) {
+      curPokok = 10000; curWajib = 5000; curSukarela = Math.max(0, row.kredit - 15000);
+    } else if (row.keterangan?.includes('Wajib') && !row.keterangan?.includes('2%')) {
+      curWajib = row.kredit || row.debet;
+    } else {
+      curSukarela = row.kredit > 0 ? row.kredit : row.debet;
+    }
+
+    if (row.debet > 0) {
+      totalPokok -= curPokok; totalWajib -= curWajib; totalSukarela -= curSukarela;
+    } else {
+      totalPokok += curPokok; totalWajib += curWajib; totalSukarela += curSukarela;
+    }
+
+    await prisma.bukuTabungan.update({
+      where: { id: row.id },
+      data: { saldo: totalPokok + totalWajib + totalSukarela }
+    });
+  }
+
+  await prisma.anggota.update({
+    where: { id: anggotaId },
+    data: { simpananSukarela: totalSukarela }
+  });
+
+  revalidatePath('/');
+}

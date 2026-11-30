@@ -12,7 +12,9 @@ import {
   hapusAnggotaPermanen,
   hapusRiwayatPinjaman, 
   hapusRiwayatSimpanan,
-  hapusRiwayatAngsuran 
+  hapusRiwayatAngsuran,
+  tambahJasaSatuAnggota, // <-- Fungsi Tambahan
+  hapusJasaSatuAnggota   // <-- Fungsi Tambahan
 } from './actions'
 import { hitungPinjaman, OPSI_TENOR_PINJAMAN } from '@/lib/kalkulator'
 import {
@@ -41,7 +43,9 @@ import {
   LogOut,
   Lock,
   Search,
-  Map 
+  Map,
+  Plus,          // <-- Ikon Tambahan
+  MinusCircle    // <-- Ikon Tambahan
 } from 'lucide-react'
 
 // Fungsi membaca rincian keterangan buku tabungan
@@ -124,6 +128,9 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
   const [resortPinjamForm, setResortPinjamForm] = useState<string>('')
   const [resortBayarForm, setResortBayarForm] = useState<string>('')
   const [resortBukuForm, setResortBukuForm] = useState<string>('') // <-- STATE BARU UNTUK BUKU
+
+  // STATE UNTUK LOADING TOMBOL JASA 0.5 (Mencegah double click)
+  const [loadingAksiJasa, setLoadingAksiJasa] = useState<string | null>(null)
 
   const daftarAnggotaAktif = initialAnggota.filter((a) => a.statusAnggota !== 'Keluar')
   const daftarAnggotaKeluar = initialAnggota.filter((a) => a.statusAnggota === 'Keluar')
@@ -1332,12 +1339,18 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                     <th className="border-r border-slate-400 py-3 px-4 w-44 text-right">Saldo Simpanan (Rp)</th>
                     <th className="border-r border-slate-400 py-3 px-4 w-36 text-right bg-blue-50 text-blue-900">Jasa 0,5% / Bln</th>
                     <th className="py-3 px-4">Catatan Mutasi Tanggal & Saldo Akhir</th>
+                    {/* KOLOM BARU UNTUK TOMBOL AKSI INDIVIDUAL */}
+                    {role === 'ADMIN' && <th className="py-3 px-4 text-center w-36 print:hidden">Aksi Manual</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-300 font-mono text-xs">
                   {daftarAnggotaAktif.map((a) => {
                     const jasaBulanan = Math.round(a.simpananSukarela * 0.005)
                     const mutasiSukarela = a.bukuTabungan.filter((m: any) => m.sandi !== 'WAJIB' && !m.keterangan?.includes('Simpanan Wajib Bulanan') && !m.keterangan?.includes('Bayar Angsuran'))
+
+                    // Cek apakah mutasi terakhir adalah Jasa 0,5% untuk disable tombol hapus
+                    const mutasiTerakhir = a.bukuTabungan[a.bukuTabungan.length - 1];
+                    const adaJasaBisaDihapus = mutasiTerakhir && mutasiTerakhir.sandi === 'JASA_05';
 
                     return (
                       <tr key={a.id} className="hover:bg-amber-50/30">
@@ -1364,6 +1377,48 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                             })}
                           </div>
                         </td>
+                        
+                        {/* TOMBOL AKSI INDIVIDUAL JASA 0,5% */}
+                        {role === 'ADMIN' && (
+                          <td className="py-2.5 px-4 text-center print:hidden border-l border-slate-400">
+                             <div className="flex justify-center gap-1.5">
+                                {/* Tombol Tambah Individual */}
+                                <form action={async (formData) => {
+                                  setLoadingAksiJasa(`tambah-${a.id}`);
+                                  await tambahJasaSatuAnggota(formData);
+                                  setLoadingAksiJasa(null);
+                                }}>
+                                  <input type="hidden" name="anggotaId" value={a.id} />
+                                  <button 
+                                    type="submit" 
+                                    disabled={loadingAksiJasa === `tambah-${a.id}` || jasaBulanan <= 0}
+                                    title="Tambah Jasa 0,5% bulan ini untuk anggota ini saja"
+                                    className={`p-1.5 rounded transition ${loadingAksiJasa === `tambah-${a.id}` || jasaBulanan <= 0 ? 'bg-slate-100 text-slate-400 cursor-not-allowed' : 'bg-blue-100 text-blue-700 hover:bg-blue-200 hover:text-blue-900'}`}
+                                  >
+                                    <Plus className="w-4 h-4" />
+                                  </button>
+                                </form>
+
+                                {/* Tombol Hapus Individual (Hanya aktif jika riwayat terakhir adalah Jasa) */}
+                                <form action={async (formData) => {
+                                  setLoadingAksiJasa(`hapus-${a.id}`);
+                                  await hapusJasaSatuAnggota(formData);
+                                  setLoadingAksiJasa(null);
+                                }}>
+                                  <input type="hidden" name="anggotaId" value={a.id} />
+                                  <button 
+                                    type="submit" 
+                                    disabled={loadingAksiJasa === `hapus-${a.id}` || !adaJasaBisaDihapus}
+                                    title="Hapus riwayat Jasa 0,5% terakhir dari anggota ini"
+                                    onClick={(e) => { if(!confirm(`Hapus mutasi Jasa 0,5% terakhir dari ${a.namaLengkap}?`)) e.preventDefault(); }}
+                                    className={`p-1.5 rounded transition ${loadingAksiJasa === `hapus-${a.id}` || !adaJasaBisaDihapus ? 'bg-slate-100 text-slate-400 cursor-not-allowed' : 'bg-red-50 text-red-600 hover:bg-red-100 hover:text-red-800'}`}
+                                  >
+                                    <MinusCircle className="w-4 h-4" />
+                                  </button>
+                                </form>
+                             </div>
+                          </td>
+                        )}
                       </tr>
                     )
                   })}
