@@ -168,6 +168,9 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
 
     // Target Penalti: Dihitung dari pinjaman aktif yang telat
     const targetPenalti = allActiveLoans.reduce((sum, p) => sum + hitungTunggakanJasa(p), 0)
+    
+    // Total Tunggakan (Sama dengan Target Penalti, tapi ditambahkan agar typescript tidak error)
+    const totalTunggakan = allActiveLoans.reduce((sum, p) => sum + hitungTunggakanJasa(p), 0)
 
     return {
       resortName,
@@ -176,7 +179,8 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
       totalPeminjam,
       totalSisaPokok,
       targetJasa,
-      targetPenalti
+      targetPenalti,
+      totalTunggakan // <--- PERBAIKAN: Menambahkan totalTunggakan ke dalam objek
     }
   }).filter(r => r.jumlahAnggota > 0)
 
@@ -1483,7 +1487,6 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                     {role === 'ADMIN' && <td className="border-x border-slate-800 py-1.5 px-1 print:hidden bg-slate-50"></td>}
                   </tr>
 
-                  {/* BARIS ANGSURAN (LOGIKA TUNGGAKAN DIPERBAIKI) */}
                   {(() => {
                     const riwayatSorted = [...(kartuPinjamanModal.riwayatAngsuran || [])].sort((a,b) => new Date(a.tglBayar).getTime() - new Date(b.tglBayar).getTime());
                     let runningJasaPaid = 0;
@@ -1494,16 +1497,14 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                       const jumlahSetoran = (ang.bayarPokok || 0) + (ang.bayarJasa || 0);
                       runningJasaPaid += (ang.bayarJasa || 0);
                       
-                      // Hitung selisih bulan dari tanggal pencairan dan tanggal bayar baris ini
                       const tglBayar = new Date(ang.tglBayar);
                       let blnDiff = (tglBayar.getFullYear() - tglPencairan.getFullYear()) * 12 + (tglBayar.getMonth() - tglPencairan.getMonth());
                       
-                      // Jika bayarnya mendahului tanggal pencairan di bulan tersebut, kurangi 1
                       if (tglBayar.getDate() < tglPencairan.getDate()) {
                         blnDiff -= 1;
                       }
                       
-                      let bulanTarget = Math.max(1, blnDiff); // Minimal menarget 1 bulan
+                      let bulanTarget = Math.max(1, blnDiff); 
                       bulanTarget = Math.min(bulanTarget, kartuPinjamanModal.tenorBulan);
                       
                       const cumulativeTargetJasa = targetJasaBulanan * bulanTarget; 
