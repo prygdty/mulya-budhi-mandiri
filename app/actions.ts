@@ -229,41 +229,51 @@ export async function prosesBungaSukarelaBulanan() {
 }
 
 export async function ajukanPinjaman(formData: FormData) {
-  const anggotaId = formData.get('anggotaId') as string
-  const jumlahPinjaman = Number(formData.get('jumlahPinjaman'))
-  const paketTenor = formData.get('paketTenor') as string
-  const [tenorStr, bungaStr] = paketTenor.split('-')
-  const tenorBulan = Number(tenorStr)
-  const bungaPersen = Number(bungaStr)
+  try {
+    const anggotaId = formData.get('anggotaId') as string
+    const jumlahPinjaman = Number(formData.get('jumlahPinjaman'))
+    const paketTenor = formData.get('paketTenor') as string
+    const [tenorStr, bungaStr] = paketTenor.split('-')
+    const tenorBulan = Number(tenorStr)
+    const bungaPersen = Number(bungaStr)
 
-  const tglPencairanInput = formData.get('tglPencairan') as string
-  const tglPencairan = tglPencairanInput ? new Date(tglPencairanInput) : new Date()
+    const tglPencairanInput = formData.get('tglPencairan') as string
+    const tglPencairan = tglPencairanInput ? new Date(tglPencairanInput) : new Date()
 
-  // PERUBAHAN: Aturan pemotongan 2% dari simpanan telah Dihapus.
-  // Pinjaman langsung dicatat tanpa memotong simpanan wajib/sukarela.
-  await prisma.$transaction([
-    prisma.pinjaman.create({
-      data: {
-        anggotaId,
-        jumlahPinjaman,
-        tenorBulan,
-        bungaPersen,
-        setoranSimpanan2Persen: 0, // Diubah menjadi 0
-        sisaPinjaman: jumlahPinjaman,
-        jasaTerbayar: 0,
-        tglPencairan,
-        status: 'Aktif',
-      },
-    }),
-    prisma.anggota.update({
-      where: { id: anggotaId },
-      data: {
-        statusPinjaman: 'Aktif',
-      },
-    })
-  ])
+    if (!anggotaId) {
+      return { error: 'Gagal: Silakan pilih anggota terlebih dahulu.' }
+    }
 
-  revalidatePath('/')
+    // PERUBAHAN: Aturan pemotongan 2% dari simpanan telah Dihapus.
+    // Pinjaman langsung dicatat tanpa memotong simpanan wajib/sukarela.
+    await prisma.$transaction([
+      prisma.pinjaman.create({
+        data: {
+          anggotaId,
+          jumlahPinjaman,
+          tenorBulan,
+          bungaPersen,
+          setoranSimpanan2Persen: 0, // Diubah menjadi 0
+          sisaPinjaman: jumlahPinjaman,
+          jasaTerbayar: 0,
+          tglPencairan,
+          status: 'Aktif',
+        },
+      }),
+      prisma.anggota.update({
+        where: { id: anggotaId },
+        data: {
+          statusPinjaman: 'Aktif',
+        },
+      })
+    ])
+
+    revalidatePath('/')
+    return { success: true }
+  } catch (err: any) {
+    console.error(err)
+    return { error: 'Terjadi kesalahan sistem saat menyimpan pinjaman: ' + err.message }
+  }
 }
 
 export async function bayarAngsuran(formData: FormData) {
@@ -336,12 +346,32 @@ export async function hapusAnggotaPermanen(formData: FormData) {
   revalidatePath('/')
 }
 
+// PERBAIKAN: Fungsi hapus pinjaman kini mereset status anggota secara otomatis
 export async function hapusRiwayatPinjaman(formData: FormData) {
-  const pinjamanId = formData.get('pinjamanId') as string
-  await prisma.pinjaman.delete({
-    where: { id: pinjamanId },
-  })
-  revalidatePath('/')
+  try {
+    const pinjamanId = formData.get('pinjamanId') as string
+    
+    const pinjaman = await prisma.pinjaman.findUnique({
+      where: { id: pinjamanId },
+    })
+    
+    if (pinjaman) {
+      // 1. Hapus hutang pinjamannya
+      await prisma.pinjaman.delete({
+        where: { id: pinjamanId },
+      })
+      
+      // 2. Set status anggota kembali jadi "Tidak Ada" Pinjaman agar bisa pinjam lagi
+      await prisma.anggota.update({
+        where: { id: pinjaman.anggotaId },
+        data: { statusPinjaman: 'Tidak Ada' }
+      })
+    }
+    
+    revalidatePath('/')
+  } catch (error) {
+    console.error("Gagal menghapus pinjaman:", error)
+  }
 }
 
 export async function hapusRiwayatSimpanan(formData: FormData) {
@@ -493,9 +523,7 @@ export async function hapusJasaSatuAnggota(formData: FormData) {
     orderBy: { tgl: 'desc' }
   });
 
-  if (!transaksiJasaTerakhir) return; // Tidak ada jasa yang bisa dihapus
-
-  const nominalBungaDihapus = transaksiJasaTerakhir.kredit;
+  if (!transaksiJasaTerakhir) return; 
 
   await prisma.bukuTabungan.delete({
     where: { id: transaksiJasaTerakhir.id },

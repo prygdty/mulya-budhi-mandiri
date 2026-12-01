@@ -13,8 +13,8 @@ import {
   hapusRiwayatPinjaman, 
   hapusRiwayatSimpanan,
   hapusRiwayatAngsuran,
-  tambahJasaSatuAnggota, // <-- Fungsi Tambahan
-  hapusJasaSatuAnggota   // <-- Fungsi Tambahan
+  tambahJasaSatuAnggota, 
+  hapusJasaSatuAnggota   
 } from './actions'
 import { hitungPinjaman, OPSI_TENOR_PINJAMAN } from '@/lib/kalkulator'
 import {
@@ -44,8 +44,8 @@ import {
   Lock,
   Search,
   Map,
-  Plus,          // <-- Ikon Tambahan
-  MinusCircle    // <-- Ikon Tambahan
+  Plus,          
+  MinusCircle    
 } from 'lucide-react'
 
 // Fungsi membaca rincian keterangan buku tabungan
@@ -128,6 +128,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
   const [resortPinjamForm, setResortPinjamForm] = useState<string>('')
   const [resortBayarForm, setResortBayarForm] = useState<string>('')
   const [resortBukuForm, setResortBukuForm] = useState<string>('') // <-- STATE BARU UNTUK BUKU
+  const [resortJasaTabelForm, setResortJasaTabelForm] = useState<string>('') // <-- STATE BARU UNTUK TABEL JASA
 
   // STATE UNTUK LOADING TOMBOL JASA 0.5 (Mencegah double click)
   const [loadingAksiJasa, setLoadingAksiJasa] = useState<string | null>(null)
@@ -958,7 +959,16 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                   <h2 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
                     <CreditCard className="w-5 h-5 text-emerald-700" /> Pencairan Pinjaman Baru
                   </h2>
-                  <form action={ajukanPinjaman} className="space-y-4">
+                  <form action={async (formData) => { 
+                    const res = await ajukanPinjaman(formData);
+                    if (res?.error) { 
+                      alert(res.error); 
+                    } else { 
+                      alert("Sukses! Pinjaman berhasil ditambahkan."); 
+                      setPeminjamIdForm(''); 
+                      setSimPinjaman(5000000); 
+                    }
+                  }} className="space-y-4">
                     <div className="grid grid-cols-1 gap-3 border-b border-slate-100 pb-3 mb-3">
                       <div>
                         <label className="block text-xs font-bold text-emerald-700 mb-1">Filter Resort (Opsional)</label>
@@ -1322,10 +1332,19 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
               <div>
                 <h2 className="text-lg font-bold text-slate-800">Buku Tabel Simpanan Sukarela (Berjasa 0,5% / Bulan)</h2>
               </div>
+              
+              {/* FILTER RESORT TABEL JASA (BARU DITAMBAHKAN DI SINI) */}
+              <div className="flex flex-col gap-1 w-full md:w-auto mt-3 md:mt-0">
+                <select value={resortJasaTabelForm} onChange={(e) => setResortJasaTabelForm(e.target.value)} className="w-full md:w-56 border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-700 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500">
+                  <option value="">-- Semua Resort --</option>
+                  {daftarResortMode.map((r, i) => (<option key={i} value={r}>{r}</option>))}
+                </select>
+              </div>
+
               {role === 'ADMIN' && (
-                <form action={prosesBungaSukarelaBulanan}>
-                  <button type="submit" className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2.5 rounded-lg text-xs shadow transition">
-                    <Sparkles className="w-4 h-4" /> Tambahkan Jasa +0,5% Bulan Ini ke Semua Anggota Aktif
+                <form action={prosesBungaSukarelaBulanan} className="w-full md:w-auto">
+                  <button type="submit" className="w-full md:w-auto flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2.5 rounded-lg text-xs shadow transition">
+                    <Sparkles className="w-4 h-4" /> Tambahkan Jasa +0,5% Bulan Ini
                   </button>
                 </form>
               )}
@@ -1336,6 +1355,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                 <thead>
                   <tr className="bg-slate-100 border-b-2 border-slate-500 text-slate-800">
                     <th className="border-r border-slate-400 py-3 px-4 w-52">Nama Anggota</th>
+                    <th className="border-r border-slate-400 py-3 px-4 w-32 text-center">Resort</th> {/* <-- DITAMBAHKAN KOLOM RESORT */}
                     <th className="border-r border-slate-400 py-3 px-4 w-44 text-right">Saldo Simpanan (Rp)</th>
                     <th className="border-r border-slate-400 py-3 px-4 w-36 text-right bg-blue-50 text-blue-900">Jasa 0,5% / Bln</th>
                     <th className="py-3 px-4">Catatan Mutasi Tanggal & Saldo Akhir</th>
@@ -1344,7 +1364,10 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-300 font-mono text-xs">
-                  {daftarAnggotaAktif.map((a) => {
+                  {/* Terapkan filter resort pada pemetaan data */}
+                  {daftarAnggotaAktif
+                    .filter(a => resortJasaTabelForm ? a.resort === resortJasaTabelForm : true)
+                    .map((a) => {
                     const jasaBulanan = Math.round(a.simpananSukarela * 0.005)
                     const mutasiSukarela = a.bukuTabungan.filter((m: any) => m.sandi !== 'WAJIB' && !m.keterangan?.includes('Simpanan Wajib Bulanan') && !m.keterangan?.includes('Bayar Angsuran'))
 
@@ -1356,6 +1379,9 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                       <tr key={a.id} className="hover:bg-amber-50/30">
                         <td className="border-r border-slate-400 py-3 px-4 font-sans font-bold text-slate-800">
                           <button onClick={() => setDetailAnggotaModal(a)} className="hover:text-emerald-700 underline decoration-dotted underline-offset-4 text-left">{a.namaLengkap}</button>
+                        </td>
+                        <td className="border-r border-slate-400 py-3 px-4 text-center">
+                          <span className="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded text-[10px] font-bold border border-emerald-200">{a.resort}</span>
                         </td>
                         <td className="border-r border-slate-400 py-3 px-4 text-right font-bold text-sm text-slate-900">{a.simpananSukarela.toLocaleString('id-ID')}</td>
                         <td className="border-r border-slate-400 py-3 px-4 text-right font-semibold text-blue-700 bg-blue-50/40">+ {jasaBulanan.toLocaleString('id-ID')}</td>
