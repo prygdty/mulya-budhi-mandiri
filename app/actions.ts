@@ -477,7 +477,6 @@ export async function hapusRiwayatAngsuran(formData: FormData) {
   revalidatePath('/')
 }
 
-// Fungsi Baru: Tambah Jasa 0,5% ke Satu Anggota Saja
 export async function tambahJasaSatuAnggota(formData: FormData) {
   const anggotaId = formData.get('anggotaId') as string;
   const anggota = await prisma.anggota.findUnique({ where: { id: anggotaId } });
@@ -510,11 +509,9 @@ export async function tambahJasaSatuAnggota(formData: FormData) {
   revalidatePath('/');
 }
 
-// Fungsi Baru: Hapus Jasa 0,5% Terakhir dari Satu Anggota
 export async function hapusJasaSatuAnggota(formData: FormData) {
   const anggotaId = formData.get('anggotaId') as string;
   
-  // Cari transaksi Jasa 0,5% (sandi JASA_05) yang paling terakhir
   const transaksiJasaTerakhir = await prisma.bukuTabungan.findFirst({
     where: { 
       anggotaId: anggotaId, 
@@ -529,7 +526,6 @@ export async function hapusJasaSatuAnggota(formData: FormData) {
     where: { id: transaksiJasaTerakhir.id },
   });
 
-  // Hitung ulang saldo setelah transaksi dihapus
   const semuaMutasi = await prisma.bukuTabungan.findMany({
     where: { anggotaId: anggotaId },
     orderBy: { tgl: 'asc' }, 

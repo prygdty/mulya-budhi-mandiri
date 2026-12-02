@@ -118,7 +118,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
     'RINGKASAN' | 'ANGGOTA' | 'PINJAMAN' | 'BUKU_TABUNGAN' | 'TABEL_JASA_05' | 'INPUT_TRANSAKSI'
   >('RINGKASAN')
 
-  // Logika Filter Anggota & PENCARIAN (SEARCH)
+  // Logika Filter Anggota & PENCARIAN (SEARCH) - TAB ANGGOTA
   const [tampilkanAnggota, setTampilkanAnggota] = useState<'Aktif' | 'Keluar'>('Aktif')
   const [searchQuery, setSearchQuery] = useState('') 
   const [selectedResortFilter, setSelectedResortFilter] = useState<string | null>(null)
@@ -127,8 +127,13 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
   const [resortTransaksiForm, setResortTransaksiForm] = useState<string>('')
   const [resortPinjamForm, setResortPinjamForm] = useState<string>('')
   const [resortBayarForm, setResortBayarForm] = useState<string>('')
-  const [resortBukuForm, setResortBukuForm] = useState<string>('') // <-- STATE BARU UNTUK BUKU
-  const [resortJasaTabelForm, setResortJasaTabelForm] = useState<string>('') // <-- STATE BARU UNTUK TABEL JASA
+  const [resortBukuForm, setResortBukuForm] = useState<string>('') 
+  const [resortJasaTabelForm, setResortJasaTabelForm] = useState<string>('') 
+
+  // STATE SEARCH UNTUK MASING-MASING TAB
+  const [searchPinjamanQuery, setSearchPinjamanQuery] = useState('')
+  const [searchBukuQuery, setSearchBukuQuery] = useState('')
+  const [searchJasaQuery, setSearchJasaQuery] = useState('')
 
   // STATE UNTUK LOADING TOMBOL JASA 0.5 (Mencegah double click)
   const [loadingAksiJasa, setLoadingAksiJasa] = useState<string | null>(null)
@@ -248,7 +253,8 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
   const totalSimpananSukarela = daftarAnggotaAktif.reduce((acc, a) => acc + a.simpananSukarela, 0)
   const totalSeluruhSimpanan = totalSimpananPokok + totalSimpananWajib + totalSimpananSukarela
 
-  const semuaPinjaman = initialAnggota.flatMap((a) =>
+  // Terapkan Filter Pencarian Pinjaman
+  let semuaPinjaman = initialAnggota.flatMap((a) =>
     a.pinjaman.map((p: any) => ({
       ...p,
       namaAnggota: a.namaLengkap,
@@ -257,6 +263,15 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
       resortAnggota: a.resort // Perlu untuk filter
     }))
   )
+  
+  if (searchPinjamanQuery.trim() !== '') {
+    const pq = searchPinjamanQuery.toLowerCase()
+    semuaPinjaman = semuaPinjaman.filter((p: any) => 
+      p.namaAnggota.toLowerCase().includes(pq) || 
+      p.noAnggota.toLowerCase().includes(pq)
+    )
+  }
+
   const semuaPinjamanAktif = semuaPinjaman.filter((p: any) => p.status === 'Aktif')
 
   const totalSisaPokokPiutang = semuaPinjamanAktif.reduce((acc, p) => acc + p.sisaPinjaman, 0)
@@ -704,18 +719,10 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                       <div className="flex justify-between"><span className="text-slate-500">Total Sisa Pokok Hutang:</span><strong className="text-amber-700">Rp {r.totalSisaPokok.toLocaleString('id-ID')}</strong></div>
                       <div className="flex justify-between"><span className="text-slate-500">Peminjam Aktif:</span><strong>{r.totalPeminjam} Orang</strong></div>
                       <div className="pt-2 border-t border-slate-100 mt-2">
-                        <div className="flex justify-between text-xs"><span className="text-slate-500">Target Jasa:</span><strong className="text-slate-800">Rp {r.targetJasa.toLocaleString('id-ID')}</strong></div>
-                        <div className="flex justify-between text-xs"><span className="text-slate-500">Target Jasa / Bulan:</span><strong className="text-blue-700">Rp {r.targetPenalti.toLocaleString('id-ID')}</strong></div>
+                        <div className="flex justify-between text-xs"><span className="text-slate-500">Total Jasa (Estimasi Lunas):</span><strong className="text-slate-800">Rp {r.targetJasa.toLocaleString('id-ID')}</strong></div>
+                        <div className="flex justify-between text-xs"><span className="text-slate-500">Tagihan Jasa / Bln:</span><strong className="text-blue-700">Rp {r.targetPenalti.toLocaleString('id-ID')}</strong></div>
                       </div>
-                      {/* Peringatan Nunggak Resort */}
-                      {r.totalTunggakan > 0 && (
-                        <div className="mt-2 pt-2 border-t border-red-200/50">
-                          <div className="flex justify-between text-xs items-center bg-red-50 p-1.5 rounded border border-red-100">
-                            <span className="text-red-700 font-bold flex items-center gap-1"><AlertCircle className="w-3.5 h-3.5" /> Total Nunggak Jasa:</span>
-                            <strong className="text-red-700">Rp {r.totalTunggakan.toLocaleString('id-ID')}</strong>
-                          </div>
-                        </div>
-                      )}
+                      
                     </div>
                   </div>
                 ))}
@@ -845,9 +852,6 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                       const totalJasaPinjamanTerbayar = a.pinjaman.reduce((sum: number, p: any) => sum + (p.jasaTerbayar || 0), 0)
                       const jasaBulananAktif = a.pinjaman.filter((p: any) => p.status === 'Aktif').reduce((sum: number, p: any) => sum + Math.round(p.jumlahPinjaman * (p.bungaPersen / 100)), 0)
                       
-                      // Cek apakah anggota ini menunggak
-                      const tunggakanAnggota = a.pinjaman.reduce((sum: number, p: any) => sum + hitungTunggakanJasa(p), 0);
-
                       return (
                         <tr key={a.id} className={a.statusAnggota === 'Keluar' ? 'bg-red-50/40' : 'hover:bg-emerald-50/40 transition'}>
                           <td className="py-3 px-4 font-mono font-semibold text-emerald-700">{a.noAnggota}</td>
@@ -871,13 +875,6 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                           <td className="py-3 px-4 text-right bg-blue-50/40 text-blue-700 font-bold">
                             Rp {totalJasaPinjamanTerbayar.toLocaleString('id-ID')}
                             {sisaPokokPinjaman > 0 && <div className="text-[11px] font-normal text-slate-500">Tagihan/bln: Rp {jasaBulananAktif.toLocaleString('id-ID')}</div>}
-                            
-                            {/* INDIKATOR NUNGGAK */}
-                            {tunggakanAnggota > 0 && (
-                              <div className="mt-1 inline-flex items-center gap-1 bg-red-100 text-red-700 px-1.5 py-0.5 rounded text-[10px] font-extrabold border border-red-300">
-                                <AlertCircle className="w-3 h-3" /> NUNGGAK: Rp {tunggakanAnggota.toLocaleString('id-ID')}
-                              </div>
-                            )}
                           </td>
                           <td className="py-3 px-4 text-center">
                             <div className="flex flex-col items-center justify-center gap-1.5">
@@ -1079,7 +1076,23 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
             <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-x-auto">
               <div className="p-4 bg-emerald-900 text-white flex flex-wrap justify-between items-center gap-2">
                 <div><h3 className="font-bold text-sm uppercase tracking-wider">1. Tabel Daftar Hutang Pinjaman Anggota</h3></div>
-                <span className="text-xs bg-emerald-800 px-3 py-1 rounded-full">{semuaPinjamanAktif.length} Pinjaman Aktif</span>
+                
+                {/* SEARCH BAR UNTUK TABEL PINJAMAN */}
+                <div className="flex items-center gap-3">
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                      <Search className="w-4 h-4 text-emerald-300" />
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="Cari Peminjam..."
+                      value={searchPinjamanQuery}
+                      onChange={(e) => setSearchPinjamanQuery(e.target.value)}
+                      className="pl-9 pr-3 py-1.5 bg-emerald-800 border border-emerald-700 text-white placeholder-emerald-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <span className="text-xs bg-emerald-800 px-3 py-1.5 rounded-full border border-emerald-700">{semuaPinjamanAktif.length} Aktif</span>
+                </div>
               </div>
               <table className="w-full text-left border-collapse text-sm">
                 <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
@@ -1087,6 +1100,11 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                     <th className="py-3 px-4">Tgl Pinjam</th>
                     <th className="py-3 px-4">Anggota</th>
                     <th className="py-3 px-4 text-right">Pokok Awal</th>
+                    
+                    {/* KOLOM BARU YANG DIMINTA */}
+                    <th className="py-3 px-4 text-right bg-blue-50">Total Jasa (Estimasi Lunas)</th>
+                    <th className="py-3 px-4 text-right text-blue-800">Tagihan Jasa / Bln</th>
+                    
                     <th className="py-3 px-4 text-center">Tenor & Jasa</th>
                     <th className="py-3 px-4 text-right text-amber-800">Sisa Pokok</th>
                     <th className="py-3 px-4 text-center">Kartu Angsuran</th>
@@ -1094,52 +1112,54 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {semuaPinjaman.map((p: any) => {
-                    const tunggakanP = hitungTunggakanJasa(p);
-                    
-                    return (
-                      <tr key={p.id} className={`transition ${p.status === 'Lunas' ? 'bg-slate-50 opacity-75' : 'hover:bg-emerald-50'}`}>
-                        <td className="py-3 px-4 font-mono text-xs cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>{new Date(p.tglPencairan).toLocaleDateString('id-ID')}</td>
-                        <td className="py-3 px-4 font-bold text-emerald-900 cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>{p.noAnggota} - {p.namaAnggota} <span className="text-[10px] text-slate-500 font-normal ml-1">({p.resortAnggota})</span></td>
-                        <td className="py-3 px-4 text-right cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>Rp {p.jumlahPinjaman.toLocaleString('id-ID')}</td>
-                        <td className="py-3 px-4 text-center cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>{p.tenorBulan} Bln ({p.bungaPersen}%)</td>
-                        
-                        <td className="py-3 px-4 text-right font-bold text-amber-700 cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>
-                          {p.status === 'Lunas' ? 'LUNAS' : `Rp ${p.sisaPinjaman.toLocaleString('id-ID')}`}
-                          {/* INDIKATOR NUNGGAK PINJAMAN */}
-                          {tunggakanP > 0 && (
-                            <div className="block mt-1">
-                              <span className="bg-red-100 text-red-700 px-2 py-0.5 rounded text-[10px] font-bold border border-red-200">
-                                Peringatan: Nunggak
-                              </span>
-                            </div>
-                          )}
-                        </td>
-                        
-                        <td className="py-3 px-4 text-center"><button onClick={() => setKartuPinjamanModal(p)} className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1 rounded text-xs font-semibold">Buka Kartu</button></td>
-                        
-                        {/* TOMBOL HAPUS PINJAMAN PERMANEN */}
-                        {role === 'ADMIN' && (
-                          <td className="py-3 px-4 text-center">
-                            <form action={hapusRiwayatPinjaman}>
-                              <input type="hidden" name="pinjamanId" value={p.id} />
-                              <button 
-                                type="submit" 
-                                className="text-red-500 hover:text-red-700 hover:bg-red-50 p-1.5 rounded transition"
-                                onClick={(e) => {
-                                  if(!confirm(`HAPUS PINJAMAN INI?\nData pokok hutang dan seluruh riwayat pembayaran angsuran untuk pinjaman ini akan dihapus permanen.\n(Sisa Hutang: Rp ${p.sisaPinjaman.toLocaleString('id-ID')})\nLanjutkan?`)) {
-                                    e.preventDefault();
-                                  }
-                                }}
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </form>
+                  {semuaPinjaman.length === 0 ? (
+                    <tr><td colSpan={9} className="py-8 text-center text-slate-400">Tidak ada data pinjaman yang cocok.</td></tr>
+                  ) : (
+                    semuaPinjaman.map((p: any) => {
+                      const jasaPerBulan = Math.round(p.jumlahPinjaman * (p.bungaPersen / 100));
+                      const totalJasaEstimasiLunas = jasaPerBulan * p.tenorBulan;
+                      
+                      return (
+                        <tr key={p.id} className={`transition ${p.status === 'Lunas' ? 'bg-slate-50 opacity-75' : 'hover:bg-emerald-50'}`}>
+                          <td className="py-3 px-4 font-mono text-xs cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>{new Date(p.tglPencairan).toLocaleDateString('id-ID')}</td>
+                          <td className="py-3 px-4 font-bold text-emerald-900 cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>{p.noAnggota} - {p.namaAnggota} <span className="text-[10px] text-slate-500 font-normal ml-1">({p.resortAnggota})</span></td>
+                          <td className="py-3 px-4 text-right cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>Rp {p.jumlahPinjaman.toLocaleString('id-ID')}</td>
+                          
+                          {/* RENDER KOLOM BARU */}
+                          <td className="py-3 px-4 text-right cursor-pointer font-bold text-blue-700 bg-blue-50/40" onClick={() => setKartuPinjamanModal(p)}>Rp {totalJasaEstimasiLunas.toLocaleString('id-ID')}</td>
+                          <td className="py-3 px-4 text-right cursor-pointer font-semibold text-blue-900" onClick={() => setKartuPinjamanModal(p)}>Rp {jasaPerBulan.toLocaleString('id-ID')}</td>
+
+                          <td className="py-3 px-4 text-center cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>{p.tenorBulan} Bln ({p.bungaPersen}%)</td>
+                          
+                          <td className="py-3 px-4 text-right font-bold text-amber-700 cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>
+                            {p.status === 'Lunas' ? 'LUNAS' : `Rp ${p.sisaPinjaman.toLocaleString('id-ID')}`}
                           </td>
-                        )}
-                      </tr>
-                    )
-                  })}
+                          
+                          <td className="py-3 px-4 text-center"><button onClick={() => setKartuPinjamanModal(p)} className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1 rounded text-xs font-semibold">Buka Kartu</button></td>
+                          
+                          {/* TOMBOL HAPUS PINJAMAN PERMANEN */}
+                          {role === 'ADMIN' && (
+                            <td className="py-3 px-4 text-center">
+                              <form action={hapusRiwayatPinjaman}>
+                                <input type="hidden" name="pinjamanId" value={p.id} />
+                                <button 
+                                  type="submit" 
+                                  className="text-red-500 hover:text-red-700 hover:bg-red-50 p-1.5 rounded transition"
+                                  onClick={(e) => {
+                                    if(!confirm(`HAPUS PINJAMAN INI?\nData pokok hutang dan seluruh riwayat pembayaran angsuran untuk pinjaman ini akan dihapus permanen.\n(Sisa Hutang: Rp ${p.sisaPinjaman.toLocaleString('id-ID')})\nLanjutkan?`)) {
+                                      e.preventDefault();
+                                    }
+                                  }}
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </form>
+                            </td>
+                          )}
+                        </tr>
+                      )
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -1194,14 +1214,33 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                 </select>
               </div>
 
-              <div className="flex flex-col gap-1 w-full md:w-auto">
+              {/* SEARCH BAR UNTUK BUKU SIMPANAN */}
+              <div className="flex flex-col gap-1 w-full md:w-auto flex-grow">
                 <label className="text-xs font-bold text-slate-700">Pilih Anggota:</label>
-                <select value={selectedAnggotaId} onChange={(e) => setSelectedAnggotaId(e.target.value)} className="border border-slate-300 rounded-lg px-3 py-2 text-sm w-full md:w-64">
-                  <option value="">-- Pilih Anggota --</option>
-                  {initialAnggota.filter(a => resortBukuForm ? a.resort === resortBukuForm : true).map((a) => (
-                    <option key={a.id} value={a.id}>{a.noAnggota} - {a.namaLengkap} ({a.resort})</option>
-                  ))}
-                </select>
+                <div className="flex gap-2 w-full">
+                  <div className="relative w-48">
+                    <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none">
+                      <Search className="w-3.5 h-3.5 text-slate-400" />
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="Cari Nama/No..."
+                      value={searchBukuQuery}
+                      onChange={(e) => setSearchBukuQuery(e.target.value)}
+                      className="pl-8 pr-3 py-2 border border-slate-300 rounded-lg text-sm w-full focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <select value={selectedAnggotaId} onChange={(e) => setSelectedAnggotaId(e.target.value)} className="border border-slate-300 rounded-lg px-3 py-2 text-sm flex-grow">
+                    <option value="">-- Pilih Anggota --</option>
+                    {initialAnggota.filter(a => {
+                      const matchResort = resortBukuForm ? a.resort === resortBukuForm : true;
+                      const matchSearch = searchBukuQuery === '' ? true : (a.namaLengkap.toLowerCase().includes(searchBukuQuery.toLowerCase()) || a.noAnggota.toLowerCase().includes(searchBukuQuery.toLowerCase()));
+                      return matchResort && matchSearch;
+                    }).map((a) => (
+                      <option key={a.id} value={a.id}>{a.noAnggota} - {a.namaLengkap} ({a.resort})</option>
+                    ))}
+                  </select>
+                </div>
               </div>
               
               <div className="flex items-center gap-2 mt-4 md:mt-0">
@@ -1333,9 +1372,22 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                 <h2 className="text-lg font-bold text-slate-800">Buku Tabel Simpanan Sukarela (Berjasa 0,5% / Bulan)</h2>
               </div>
               
-              {/* FILTER RESORT TABEL JASA (BARU DITAMBAHKAN DI SINI) */}
-              <div className="flex flex-col gap-1 w-full md:w-auto mt-3 md:mt-0">
-                <select value={resortJasaTabelForm} onChange={(e) => setResortJasaTabelForm(e.target.value)} className="w-full md:w-56 border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-700 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500">
+              <div className="flex flex-col md:flex-row gap-3 w-full md:w-auto mt-3 md:mt-0">
+                {/* SEARCH BAR UNTUK TABEL JASA 0.5% */}
+                <div className="relative">
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <Search className="w-4 h-4 text-slate-400" />
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="Cari Nama/No..."
+                    value={searchJasaQuery}
+                    onChange={(e) => setSearchJasaQuery(e.target.value)}
+                    className="pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm w-full md:w-48 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                {/* FILTER RESORT TABEL JASA */}
+                <select value={resortJasaTabelForm} onChange={(e) => setResortJasaTabelForm(e.target.value)} className="w-full md:w-48 border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-700 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500">
                   <option value="">-- Semua Resort --</option>
                   {daftarResortMode.map((r, i) => (<option key={i} value={r}>{r}</option>))}
                 </select>
@@ -1355,23 +1407,22 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                 <thead>
                   <tr className="bg-slate-100 border-b-2 border-slate-500 text-slate-800">
                     <th className="border-r border-slate-400 py-3 px-4 w-52">Nama Anggota</th>
-                    <th className="border-r border-slate-400 py-3 px-4 w-32 text-center">Resort</th> {/* <-- DITAMBAHKAN KOLOM RESORT */}
+                    <th className="border-r border-slate-400 py-3 px-4 w-32 text-center">Resort</th>
                     <th className="border-r border-slate-400 py-3 px-4 w-44 text-right">Saldo Simpanan (Rp)</th>
                     <th className="border-r border-slate-400 py-3 px-4 w-36 text-right bg-blue-50 text-blue-900">Jasa 0,5% / Bln</th>
                     <th className="py-3 px-4">Catatan Mutasi Tanggal & Saldo Akhir</th>
-                    {/* KOLOM BARU UNTUK TOMBOL AKSI INDIVIDUAL */}
                     {role === 'ADMIN' && <th className="py-3 px-4 text-center w-36 print:hidden">Aksi Manual</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-300 font-mono text-xs">
-                  {/* Terapkan filter resort pada pemetaan data */}
+                  {/* Terapkan filter pencarian dan resort pada pemetaan data */}
                   {daftarAnggotaAktif
                     .filter(a => resortJasaTabelForm ? a.resort === resortJasaTabelForm : true)
+                    .filter(a => searchJasaQuery === '' ? true : (a.namaLengkap.toLowerCase().includes(searchJasaQuery.toLowerCase()) || a.noAnggota.toLowerCase().includes(searchJasaQuery.toLowerCase())))
                     .map((a) => {
                     const jasaBulanan = Math.round(a.simpananSukarela * 0.005)
                     const mutasiSukarela = a.bukuTabungan.filter((m: any) => m.sandi !== 'WAJIB' && !m.keterangan?.includes('Simpanan Wajib Bulanan') && !m.keterangan?.includes('Bayar Angsuran'))
 
-                    // Cek apakah mutasi terakhir adalah Jasa 0,5% untuk disable tombol hapus
                     const mutasiTerakhir = a.bukuTabungan[a.bukuTabungan.length - 1];
                     const adaJasaBisaDihapus = mutasiTerakhir && mutasiTerakhir.sandi === 'JASA_05';
 
@@ -1404,11 +1455,9 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                           </div>
                         </td>
                         
-                        {/* TOMBOL AKSI INDIVIDUAL JASA 0,5% */}
                         {role === 'ADMIN' && (
                           <td className="py-2.5 px-4 text-center print:hidden border-l border-slate-400">
                              <div className="flex justify-center gap-1.5">
-                                {/* Tombol Tambah Individual */}
                                 <form action={async (formData) => {
                                   setLoadingAksiJasa(`tambah-${a.id}`);
                                   await tambahJasaSatuAnggota(formData);
@@ -1425,7 +1474,6 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                                   </button>
                                 </form>
 
-                                {/* Tombol Hapus Individual (Hanya aktif jika riwayat terakhir adalah Jasa) */}
                                 <form action={async (formData) => {
                                   setLoadingAksiJasa(`hapus-${a.id}`);
                                   await hapusJasaSatuAnggota(formData);
