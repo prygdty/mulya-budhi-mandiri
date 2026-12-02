@@ -15,13 +15,14 @@ export const OPSI_TENOR_PINJAMAN = [
   { id: '16-2.5', tenor: 16, bunga: 2.5, label: '16 Bulan - Jasa 2,5% / bln' },
   { id: '18-2.5', tenor: 18, bunga: 2.5, label: '18 Bulan - Jasa 2,5% / bln' },
   { id: '20-2.5', tenor: 20, bunga: 2.5, label: '20 Bulan - Jasa 2,5% / bln' },
+  { id: '22-2.5', tenor: 22, bunga: 2.5, label: '22 Bulan - Jasa 2,5% / bln' }, // <-- OPSI BARU DITAMBAHKAN
   { id: '24-2.5', tenor: 24, bunga: 2.5, label: '24 Bulan - Jasa 2,5% / bln' },
   { id: '24-2.0', tenor: 24, bunga: 2.0, label: '24 Bulan Khusus - Jasa 2% / bln' },
 ]
 
 /**
- * Menghitung rincian pencairan pinjaman dengan sistem BUNGA PUTUS
- * Bunga hanya berjalan setiap bulan selama pokok hutang masih ada.
+- Menghitung rincian pencairan pinjaman dengan sistem BUNGA PUTUS
+- Bunga hanya berjalan setiap bulan selama pokok hutang masih ada.
  */
 export function hitungPinjaman(
   jumlahPinjaman: number,
