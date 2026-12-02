@@ -130,6 +130,11 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
   const [resortBukuForm, setResortBukuForm] = useState<string>('') 
   const [resortJasaTabelForm, setResortJasaTabelForm] = useState<string>('') 
 
+  // STATE UNTUK PENCARIAN DI DALAM FORMULIR
+  const [searchFormPencairan, setSearchFormPencairan] = useState('')
+  const [searchFormAngsuran, setSearchFormAngsuran] = useState('')
+  const [searchFormTransaksi, setSearchFormTransaksi] = useState('')
+
   // STATE SEARCH UNTUK MASING-MASING TAB
   const [searchPinjamanQuery, setSearchPinjamanQuery] = useState('')
   const [searchBukuQuery, setSearchBukuQuery] = useState('')
@@ -952,10 +957,10 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
           <div className="space-y-6">
             {role === 'ADMIN' && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                
+                {/* PENCARIAN PINJAMAN BARU */}
                 <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
-                  <h2 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
-                    <CreditCard className="w-5 h-5 text-emerald-700" /> Pencairan Pinjaman Baru
-                  </h2>
+                  <h2 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2"><CreditCard className="w-5 h-5 text-emerald-700" /> Pencairan Pinjaman Baru</h2>
                   <form action={async (formData) => { 
                     const res = await ajukanPinjaman(formData);
                     if (res?.error) { 
@@ -976,15 +981,24 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="flex flex-col gap-3">
                       <div>
                         <label className="block text-sm font-medium text-slate-700 mb-1">Pilih Anggota Aktif</label>
-                        <select name="anggotaId" value={peminjamIdForm} onChange={(e) => setPeminjamIdForm(e.target.value)} required className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
-                          <option value="">-- Pilih Anggota --</option>
-                          {daftarAnggotaAktif.filter(a => resortPinjamForm ? a.resort === resortPinjamForm : true).map((a) => (
-                            <option key={a.id} value={a.id}>{a.noAnggota} - {a.namaLengkap}</option>
-                          ))}
-                        </select>
+                        {/* FITUR SEARCH ANGGOTA (PINJAMAN) */}
+                        <div className="flex gap-2">
+                          <div className="relative w-1/3">
+                            <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none"><Search className="w-3.5 h-3.5 text-slate-400" /></div>
+                            <input type="text" placeholder="Cari..." value={searchFormPencairan} onChange={(e) => setSearchFormPencairan(e.target.value)} className="pl-8 pr-2 py-2 border border-slate-300 rounded-lg text-sm w-full focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                          </div>
+                          <select name="anggotaId" value={peminjamIdForm} onChange={(e) => setPeminjamIdForm(e.target.value)} required className="w-2/3 border border-slate-300 rounded-lg px-3 py-2 text-sm">
+                            <option value="">-- Pilih Anggota --</option>
+                            {daftarAnggotaAktif.filter(a => {
+                              const matchR = resortPinjamForm ? a.resort === resortPinjamForm : true;
+                              const matchS = searchFormPencairan === '' ? true : (a.namaLengkap.toLowerCase().includes(searchFormPencairan.toLowerCase()) || a.noAnggota.toLowerCase().includes(searchFormPencairan.toLowerCase()));
+                              return matchR && matchS;
+                            }).map((a) => (<option key={a.id} value={a.id}>{a.noAnggota} - {a.namaLengkap}</option>))}
+                          </select>
+                        </div>
                       </div>
                       <div>
                         <label className="block text-sm font-medium text-slate-700 mb-1 flex items-center gap-1"><Calendar className="w-3.5 h-3.5 text-emerald-700" /> Tanggal Pinjam</label>
@@ -1010,17 +1024,12 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                       <div className="flex justify-between"><span>Pokok Pinjaman Diterima Bersih:</span><span className="font-bold text-base">Rp {hasilSimulasi.jumlahPinjaman.toLocaleString('id-ID')}</span></div>
                       <div className="flex justify-between text-blue-800 mt-2"><span>Target Jasa Pinjaman ({hasilSimulasi.bungaPersen}%) / Bln:</span><span className="font-semibold">Rp {hasilSimulasi.jasaBulanan.toLocaleString('id-ID')} / bln</span></div>
                     </div>
-
-                    <button type="submit" className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2.5 rounded-lg text-sm transition">
-                      Cairkan Pinjaman
-                    </button>
+                    <button type="submit" className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2.5 rounded-lg text-sm transition">Cairkan Pinjaman</button>
                   </form>
                 </div>
 
                 <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
-                  <h2 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
-                    <Receipt className="w-5 h-5 text-amber-600" /> Pembayaran Angsuran Terpisah
-                  </h2>
+                  <h2 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2"><Receipt className="w-5 h-5 text-amber-600" /> Pembayaran Angsuran Terpisah</h2>
                   <form action={bayarAngsuran} className="space-y-4">
                     <div className="grid grid-cols-1 gap-3 border-b border-slate-100 pb-3 mb-3">
                       <div>
@@ -1032,17 +1041,29 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                       </div>
                     </div>
 
-                    <div>
-                      <label className="block text-sm font-medium text-slate-700 mb-1">Pilih Pinjaman Aktif</label>
-                      <select name="pinjamanId" value={selectedPinjamanBayarId} onChange={(e) => handlePilihPinjamanBayar(e.target.value)} required className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
-                        <option value="">-- Pilih Pinjaman Anggota --</option>
-                        {semuaPinjamanAktif.filter((p:any) => resortBayarForm ? p.resortAnggota === resortBayarForm : true).map((p: any) => (<option key={p.id} value={p.id}>{p.noAnggota} - {p.namaAnggota} (Sisa Pokok: Rp{p.sisaPinjaman.toLocaleString('id-ID')})</option>))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-sm font-medium text-slate-700 mb-1 flex items-center gap-1"><Calendar className="w-3.5 h-3.5 text-amber-600" /> Tanggal Pembayaran</label>
-                      <input type="date" name="tglBayar" value={tglBayarForm} onChange={(e) => setTglBayarForm(e.target.value)} required className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono" />
+                    <div className="flex flex-col gap-3">
+                      <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1">Pilih Pinjaman Aktif</label>
+                        {/* FITUR SEARCH ANGSURAN */}
+                        <div className="flex gap-2">
+                          <div className="relative w-1/3">
+                            <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none"><Search className="w-3.5 h-3.5 text-slate-400" /></div>
+                            <input type="text" placeholder="Cari..." value={searchFormAngsuran} onChange={(e) => setSearchFormAngsuran(e.target.value)} className="pl-8 pr-2 py-2 border border-slate-300 rounded-lg text-sm w-full focus:outline-none focus:ring-2 focus:ring-amber-500" />
+                          </div>
+                          <select name="pinjamanId" value={selectedPinjamanBayarId} onChange={(e) => handlePilihPinjamanBayar(e.target.value)} required className="w-2/3 border border-slate-300 rounded-lg px-3 py-2 text-sm">
+                            <option value="">-- Pilih Pinjaman Anggota --</option>
+                            {semuaPinjamanAktif.filter((p:any) => {
+                              const matchR = resortBayarForm ? p.resortAnggota === resortBayarForm : true;
+                              const matchS = searchFormAngsuran === '' ? true : (p.namaAnggota.toLowerCase().includes(searchFormAngsuran.toLowerCase()) || p.noAnggota.toLowerCase().includes(searchFormAngsuran.toLowerCase()));
+                              return matchR && matchS;
+                            }).map((p: any) => (<option key={p.id} value={p.id}>{p.noAnggota} - {p.namaAnggota} (Sisa Pokok: Rp{p.sisaPinjaman.toLocaleString('id-ID')})</option>))}
+                          </select>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1 flex items-center gap-1"><Calendar className="w-3.5 h-3.5 text-amber-600" /> Tanggal Pembayaran</label>
+                        <input type="date" name="tglBayar" value={tglBayarForm} onChange={(e) => setTglBayarForm(e.target.value)} required className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono" />
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
@@ -1058,13 +1079,8 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
 
                     {selectedPinjamanBayarId && (
                       <div className="bg-amber-50 border border-amber-200 p-3 rounded-lg flex flex-wrap justify-between items-center gap-2 text-xs">
-                        <div>
-                          <span className="text-slate-600">Total Diterima: </span>
-                          <strong className="text-sm text-emerald-800">Rp {(inputBayarPokok + inputBayarJasa).toLocaleString('id-ID')}</strong>
-                        </div>
-                        <button type="button" onClick={() => { const p = semuaPinjamanAktif.find((x: any) => x.id === selectedPinjamanBayarId); if (p) setInputBayarPokok(p.sisaPinjaman) }} className="bg-amber-200 hover:bg-amber-300 text-amber-950 px-2.5 py-1 rounded font-semibold">
-                          Isi Lunas Sisa Pokok
-                        </button>
+                        <div><span className="text-slate-600">Total Diterima: </span><strong className="text-sm text-emerald-800">Rp {(inputBayarPokok + inputBayarJasa).toLocaleString('id-ID')}</strong></div>
+                        <button type="button" onClick={() => { const p = semuaPinjamanAktif.find((x: any) => x.id === selectedPinjamanBayarId); if (p) setInputBayarPokok(p.sisaPinjaman) }} className="bg-amber-200 hover:bg-amber-300 text-amber-950 px-2.5 py-1 rounded font-semibold">Isi Lunas Sisa Pokok</button>
                       </div>
                     )}
                     <button type="submit" className="w-full bg-amber-600 hover:bg-amber-700 text-white font-semibold py-2.5 rounded-lg text-sm transition">Simpan Pembayaran</button>
@@ -1160,6 +1176,26 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                       )
                     })
                   )}
+                  {/* BARIS TOTAL (SUMMARY ROW) UNTUK TABEL PINJAMAN */}
+                  {semuaPinjaman.length > 0 && (
+                    <tr className="bg-slate-200 font-extrabold text-slate-800 border-t-2 border-slate-400">
+                      <td colSpan={2} className="py-3 px-4 text-right uppercase">Total:</td>
+                      <td className="py-3 px-4 text-right">
+                        Rp {semuaPinjaman.reduce((acc: number, p: any) => acc + p.jumlahPinjaman, 0).toLocaleString('id-ID')}
+                      </td>
+                      <td className="py-3 px-4 text-right bg-blue-100 text-blue-800">
+                        Rp {semuaPinjaman.reduce((acc: number, p: any) => acc + (Math.round(p.jumlahPinjaman * (p.bungaPersen / 100)) * p.tenorBulan), 0).toLocaleString('id-ID')}
+                      </td>
+                      <td className="py-3 px-4 text-right text-blue-900">
+                        Rp {semuaPinjaman.reduce((acc: number, p: any) => acc + Math.round(p.jumlahPinjaman * (p.bungaPersen / 100)), 0).toLocaleString('id-ID')}
+                      </td>
+                      <td className="py-3 px-4"></td>
+                      <td className="py-3 px-4 text-right text-amber-900">
+                        Rp {semuaPinjaman.reduce((acc: number, p: any) => acc + p.sisaPinjaman, 0).toLocaleString('id-ID')}
+                      </td>
+                      <td colSpan={2}></td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -1214,21 +1250,13 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                 </select>
               </div>
 
-              {/* SEARCH BAR UNTUK BUKU SIMPANAN */}
+              {/* SEARCH BAR BUKU SIMPANAN */}
               <div className="flex flex-col gap-1 w-full md:w-auto flex-grow">
                 <label className="text-xs font-bold text-slate-700">Pilih Anggota:</label>
                 <div className="flex gap-2 w-full">
                   <div className="relative w-48">
-                    <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none">
-                      <Search className="w-3.5 h-3.5 text-slate-400" />
-                    </div>
-                    <input
-                      type="text"
-                      placeholder="Cari Nama/No..."
-                      value={searchBukuQuery}
-                      onChange={(e) => setSearchBukuQuery(e.target.value)}
-                      className="pl-8 pr-3 py-2 border border-slate-300 rounded-lg text-sm w-full focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    />
+                    <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none"><Search className="w-3.5 h-3.5 text-slate-400" /></div>
+                    <input type="text" placeholder="Cari Nama/No..." value={searchBukuQuery} onChange={(e) => setSearchBukuQuery(e.target.value)} className="pl-8 pr-3 py-2 border border-slate-300 rounded-lg text-sm w-full focus:outline-none focus:ring-2 focus:ring-emerald-500" />
                   </div>
                   <select value={selectedAnggotaId} onChange={(e) => setSelectedAnggotaId(e.target.value)} className="border border-slate-300 rounded-lg px-3 py-2 text-sm flex-grow">
                     <option value="">-- Pilih Anggota --</option>
@@ -1373,20 +1401,11 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
               </div>
               
               <div className="flex flex-col md:flex-row gap-3 w-full md:w-auto mt-3 md:mt-0">
-                {/* SEARCH BAR UNTUK TABEL JASA 0.5% */}
+                {/* SEARCH BAR JASA */}
                 <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <Search className="w-4 h-4 text-slate-400" />
-                  </div>
-                  <input
-                    type="text"
-                    placeholder="Cari Nama/No..."
-                    value={searchJasaQuery}
-                    onChange={(e) => setSearchJasaQuery(e.target.value)}
-                    className="pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm w-full md:w-48 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
+                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none"><Search className="w-4 h-4 text-slate-400" /></div>
+                  <input type="text" placeholder="Cari Nama/No..." value={searchJasaQuery} onChange={(e) => setSearchJasaQuery(e.target.value)} className="pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-sm w-full md:w-48 focus:outline-none focus:ring-2 focus:ring-blue-500" />
                 </div>
-                {/* FILTER RESORT TABEL JASA */}
                 <select value={resortJasaTabelForm} onChange={(e) => setResortJasaTabelForm(e.target.value)} className="w-full md:w-48 border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-700 font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500">
                   <option value="">-- Semua Resort --</option>
                   {daftarResortMode.map((r, i) => (<option key={i} value={r}>{r}</option>))}
@@ -1473,7 +1492,6 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                                     <Plus className="w-4 h-4" />
                                   </button>
                                 </form>
-
                                 <form action={async (formData) => {
                                   setLoadingAksiJasa(`hapus-${a.id}`);
                                   await hapusJasaSatuAnggota(formData);
@@ -1521,15 +1539,24 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-3">
                     <div>
                       <label className="block text-sm font-medium text-slate-700 mb-1">Pilih Anggota Aktif</label>
-                      <select name="anggotaId" required className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
-                        <option value="">-- Pilih Anggota --</option>
-                        {daftarAnggotaAktif.filter(a => resortTransaksiForm ? a.resort === resortTransaksiForm : true).map((a) => (
-                          <option key={a.id} value={a.id}>{a.noAnggota} - {a.namaLengkap}</option>
-                        ))}
-                      </select>
+                      {/* FITUR SEARCH TRANSAKSI */}
+                      <div className="flex gap-2">
+                        <div className="relative w-1/3">
+                          <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none"><Search className="w-3.5 h-3.5 text-slate-400" /></div>
+                          <input type="text" placeholder="Cari..." value={searchFormTransaksi} onChange={(e) => setSearchFormTransaksi(e.target.value)} className="pl-8 pr-2 py-2 border border-slate-300 rounded-lg text-sm w-full focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+                        </div>
+                        <select name="anggotaId" required className="w-2/3 border border-slate-300 rounded-lg px-3 py-2 text-sm">
+                          <option value="">-- Pilih Anggota --</option>
+                          {daftarAnggotaAktif.filter(a => {
+                            const matchR = resortTransaksiForm ? a.resort === resortTransaksiForm : true;
+                            const matchS = searchFormTransaksi === '' ? true : (a.namaLengkap.toLowerCase().includes(searchFormTransaksi.toLowerCase()) || a.noAnggota.toLowerCase().includes(searchFormTransaksi.toLowerCase()));
+                            return matchR && matchS;
+                          }).map((a) => (<option key={a.id} value={a.id}>{a.noAnggota} - {a.namaLengkap}</option>))}
+                        </select>
+                      </div>
                     </div>
                     <div>
                       <label className="block text-sm font-medium text-slate-700 mb-1">Tanggal Transaksi</label>
@@ -1566,7 +1593,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
       </main>
 
       {/* =========================================================================
-          MODAL TABEL KARTU ANGSURAN LENGKAP (REVISI LOGIKA TUNGGAKAN JASA)
+          MODAL TABEL KARTU ANGSURAN LENGKAP
       ========================================================================= */}
       {kartuPinjamanModal && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-3 md:p-6 print:static print:bg-white print:p-0 overflow-y-auto">
