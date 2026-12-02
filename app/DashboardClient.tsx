@@ -185,11 +185,11 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
        return sum + (jasaPerBulan * p.tenorBulan);
     }, 0)
 
-    // Target Penalti / Jasa per Bulan: Dihitung dari pinjaman aktif yang telat
     const targetPenalti = allActiveLoans.reduce((sum, p) => sum + hitungTunggakanJasa(p), 0)
-    
-    // Total Tunggakan (Sama dengan Target Penalti, tapi ditambahkan agar typescript tidak error)
     const totalTunggakan = allActiveLoans.reduce((sum, p) => sum + hitungTunggakanJasa(p), 0)
+
+    // Hitung Tagihan Jasa / Bln dari total pinjaman aktif di resort ini
+    const tagihanJasaBln = allActiveLoans.reduce((sum, p) => sum + Math.round(p.jumlahPinjaman * (p.bungaPersen / 100)), 0)
 
     return {
       resortName,
@@ -199,7 +199,8 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
       totalSisaPokok,
       targetJasa,
       targetPenalti, // Tetap dipakai tapi dirender dengan teks berbeda di UI
-      totalTunggakan 
+      totalTunggakan,
+      tagihanJasaBln 
     }
   }).filter(r => r.jumlahAnggota > 0)
 
@@ -258,8 +259,8 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
   const totalSimpananSukarela = daftarAnggotaAktif.reduce((acc, a) => acc + a.simpananSukarela, 0)
   const totalSeluruhSimpanan = totalSimpananPokok + totalSimpananWajib + totalSimpananSukarela
 
-  // Terapkan Filter Pencarian Pinjaman
-  let semuaPinjaman = initialAnggota.flatMap((a) =>
+  // Mengumpulkan data pinjaman tanpa filter search dulu untuk Ringkasan Atas
+  const semuaPinjamanGlobal = initialAnggota.flatMap((a) =>
     a.pinjaman.map((p: any) => ({
       ...p,
       namaAnggota: a.namaLengkap,
@@ -268,25 +269,30 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
       resortAnggota: a.resort // Perlu untuk filter
     }))
   )
-  
-  if (searchPinjamanQuery.trim() !== '') {
-    const pq = searchPinjamanQuery.toLowerCase()
-    semuaPinjaman = semuaPinjaman.filter((p: any) => 
-      p.namaAnggota.toLowerCase().includes(pq) || 
-      p.noAnggota.toLowerCase().includes(pq)
-    )
-  }
+  const semuaPinjamanAktifGlobal = semuaPinjamanGlobal.filter((p: any) => p.status === 'Aktif')
 
-  const semuaPinjamanAktif = semuaPinjaman.filter((p: any) => p.status === 'Aktif')
-
-  const totalSisaPokokPiutang = semuaPinjamanAktif.reduce((acc, p) => acc + p.sisaPinjaman, 0)
-  const totalJasaBerjalanBulanIni = semuaPinjamanAktif.reduce(
+  const totalSisaPokokPiutangGlobal = semuaPinjamanAktifGlobal.reduce((acc, p) => acc + p.sisaPinjaman, 0)
+  const totalJasaBerjalanBulanIniGlobal = semuaPinjamanAktifGlobal.reduce(
     (acc, p) => acc + Math.round(p.jumlahPinjaman * (p.bungaPersen / 100)),
     0
   )
-  const totalJasaSudahMasuk = semuaPinjaman.reduce((acc, p) => acc + (p.jasaTerbayar || 0), 0)
+  const totalJasaSudahMasukGlobal = semuaPinjamanGlobal.reduce((acc, p) => acc + (p.jasaTerbayar || 0), 0)
 
-  const semuaRiwayatBayar = semuaPinjaman
+  // Terapkan Filter Pencarian HANYA untuk Tabel Pinjaman di Bawah
+  let semuaPinjamanTabel = [...semuaPinjamanGlobal];
+  if (searchPinjamanQuery.trim() !== '') {
+    const pq = searchPinjamanQuery.toLowerCase()
+    semuaPinjamanTabel = semuaPinjamanTabel.filter((p: any) => 
+      p.namaAnggota.toLowerCase().includes(pq) || 
+      p.noAnggota.toLowerCase().includes(pq) ||
+      p.resortAnggota.toLowerCase().includes(pq)
+    )
+  }
+
+  // Pisahkan yang aktif untuk ditampilkan di tabel
+  const semuaPinjamanAktifTabel = semuaPinjamanTabel.filter((p: any) => p.status === 'Aktif')
+
+  const semuaRiwayatBayar = semuaPinjamanGlobal
     .flatMap((p: any) =>
       (p.riwayatAngsuran || []).map((r: any) => ({
         ...r,
@@ -304,7 +310,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
 
   const handlePilihPinjamanBayar = (pinjamanId: string) => {
     setSelectedPinjamanBayarId(pinjamanId)
-    const p = semuaPinjamanAktif.find((item: any) => item.id === pinjamanId)
+    const p = semuaPinjamanAktifGlobal.find((item: any) => item.id === pinjamanId)
     if (p) {
       const saranPokok = Math.min(p.sisaPinjaman, Math.round(p.jumlahPinjaman / p.tenorBulan))
       const saranJasa = Math.round(p.jumlahPinjaman * (p.bungaPersen / 100))
@@ -628,20 +634,20 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                     <div className="flex justify-between items-baseline">
                       <span className="text-xs font-semibold text-slate-600">Pokok Pinjaman:</span>
                       <span className="text-lg font-extrabold text-amber-700">
-                        Rp {totalSisaPokokPiutang.toLocaleString('id-ID')}
+                        Rp {totalSisaPokokPiutangGlobal.toLocaleString('id-ID')}
                       </span>
                     </div>
                     <div className="flex justify-between items-baseline">
                       <span className="text-xs font-semibold text-slate-600">Jasa / Bln Berjalan:</span>
                       <span className="text-sm font-bold text-blue-700">
-                        Rp {totalJasaBerjalanBulanIni.toLocaleString('id-ID')}
+                        Rp {totalJasaBerjalanBulanIniGlobal.toLocaleString('id-ID')}
                       </span>
                     </div>
                   </div>
                 </div>
                 <div className="mt-3 pt-2 border-t border-amber-200/80 flex justify-between text-[11px] text-amber-900 font-medium">
-                  <span>Jasa Masuk: Rp {totalJasaSudahMasuk.toLocaleString('id-ID')}</span>
-                  <span>{semuaPinjamanAktif.length} Aktif</span>
+                  <span>Jasa Masuk: Rp {totalJasaSudahMasukGlobal.toLocaleString('id-ID')}</span>
+                  <span>{semuaPinjamanAktifGlobal.length} Aktif</span>
                 </div>
               </div>
             </div>
@@ -725,7 +731,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                       <div className="flex justify-between"><span className="text-slate-500">Peminjam Aktif:</span><strong>{r.totalPeminjam} Orang</strong></div>
                       <div className="pt-2 border-t border-slate-100 mt-2">
                         <div className="flex justify-between text-xs"><span className="text-slate-500">Total Jasa (Estimasi Lunas):</span><strong className="text-slate-800">Rp {r.targetJasa.toLocaleString('id-ID')}</strong></div>
-                        <div className="flex justify-between text-xs"><span className="text-slate-500">Tagihan Jasa / Bln:</span><strong className="text-blue-700">Rp {r.targetPenalti.toLocaleString('id-ID')}</strong></div>
+                        <div className="flex justify-between text-xs"><span className="text-slate-500">Tagihan Jasa / Bln:</span><strong className="text-blue-700">Rp {r.tagihanJasaBln.toLocaleString('id-ID')}</strong></div>
                       </div>
                       
                     </div>
@@ -957,10 +963,10 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
           <div className="space-y-6">
             {role === 'ADMIN' && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                
-                {/* PENCARIAN PINJAMAN BARU */}
                 <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
-                  <h2 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2"><CreditCard className="w-5 h-5 text-emerald-700" /> Pencairan Pinjaman Baru</h2>
+                  <h2 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
+                    <CreditCard className="w-5 h-5 text-emerald-700" /> Pencairan Pinjaman Baru
+                  </h2>
                   <form action={async (formData) => { 
                     const res = await ajukanPinjaman(formData);
                     if (res?.error) { 
@@ -1024,12 +1030,17 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                       <div className="flex justify-between"><span>Pokok Pinjaman Diterima Bersih:</span><span className="font-bold text-base">Rp {hasilSimulasi.jumlahPinjaman.toLocaleString('id-ID')}</span></div>
                       <div className="flex justify-between text-blue-800 mt-2"><span>Target Jasa Pinjaman ({hasilSimulasi.bungaPersen}%) / Bln:</span><span className="font-semibold">Rp {hasilSimulasi.jasaBulanan.toLocaleString('id-ID')} / bln</span></div>
                     </div>
-                    <button type="submit" className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2.5 rounded-lg text-sm transition">Cairkan Pinjaman</button>
+
+                    <button type="submit" className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-semibold py-2.5 rounded-lg text-sm transition">
+                      Cairkan Pinjaman
+                    </button>
                   </form>
                 </div>
 
                 <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
-                  <h2 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2"><Receipt className="w-5 h-5 text-amber-600" /> Pembayaran Angsuran Terpisah</h2>
+                  <h2 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
+                    <Receipt className="w-5 h-5 text-amber-600" /> Pembayaran Angsuran Terpisah
+                  </h2>
                   <form action={bayarAngsuran} className="space-y-4">
                     <div className="grid grid-cols-1 gap-3 border-b border-slate-100 pb-3 mb-3">
                       <div>
@@ -1052,7 +1063,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                           </div>
                           <select name="pinjamanId" value={selectedPinjamanBayarId} onChange={(e) => handlePilihPinjamanBayar(e.target.value)} required className="w-2/3 border border-slate-300 rounded-lg px-3 py-2 text-sm">
                             <option value="">-- Pilih Pinjaman Anggota --</option>
-                            {semuaPinjamanAktif.filter((p:any) => {
+                            {semuaPinjamanAktifGlobal.filter((p:any) => {
                               const matchR = resortBayarForm ? p.resortAnggota === resortBayarForm : true;
                               const matchS = searchFormAngsuran === '' ? true : (p.namaAnggota.toLowerCase().includes(searchFormAngsuran.toLowerCase()) || p.noAnggota.toLowerCase().includes(searchFormAngsuran.toLowerCase()));
                               return matchR && matchS;
@@ -1079,8 +1090,13 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
 
                     {selectedPinjamanBayarId && (
                       <div className="bg-amber-50 border border-amber-200 p-3 rounded-lg flex flex-wrap justify-between items-center gap-2 text-xs">
-                        <div><span className="text-slate-600">Total Diterima: </span><strong className="text-sm text-emerald-800">Rp {(inputBayarPokok + inputBayarJasa).toLocaleString('id-ID')}</strong></div>
-                        <button type="button" onClick={() => { const p = semuaPinjamanAktif.find((x: any) => x.id === selectedPinjamanBayarId); if (p) setInputBayarPokok(p.sisaPinjaman) }} className="bg-amber-200 hover:bg-amber-300 text-amber-950 px-2.5 py-1 rounded font-semibold">Isi Lunas Sisa Pokok</button>
+                        <div>
+                          <span className="text-slate-600">Total Diterima: </span>
+                          <strong className="text-sm text-emerald-800">Rp {(inputBayarPokok + inputBayarJasa).toLocaleString('id-ID')}</strong>
+                        </div>
+                        <button type="button" onClick={() => { const p = semuaPinjamanAktifGlobal.find((x: any) => x.id === selectedPinjamanBayarId); if (p) setInputBayarPokok(p.sisaPinjaman) }} className="bg-amber-200 hover:bg-amber-300 text-amber-950 px-2.5 py-1 rounded font-semibold">
+                          Isi Lunas Sisa Pokok
+                        </button>
                       </div>
                     )}
                     <button type="submit" className="w-full bg-amber-600 hover:bg-amber-700 text-white font-semibold py-2.5 rounded-lg text-sm transition">Simpan Pembayaran</button>
@@ -1107,7 +1123,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                       className="pl-9 pr-3 py-1.5 bg-emerald-800 border border-emerald-700 text-white placeholder-emerald-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                   </div>
-                  <span className="text-xs bg-emerald-800 px-3 py-1.5 rounded-full border border-emerald-700">{semuaPinjamanAktif.length} Aktif</span>
+                  <span className="text-xs bg-emerald-800 px-3 py-1.5 rounded-full border border-emerald-700">{semuaPinjamanAktifTabel.length} Aktif</span>
                 </div>
               </div>
               <table className="w-full text-left border-collapse text-sm">
@@ -1116,11 +1132,8 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                     <th className="py-3 px-4">Tgl Pinjam</th>
                     <th className="py-3 px-4">Anggota</th>
                     <th className="py-3 px-4 text-right">Pokok Awal</th>
-                    
-                    {/* KOLOM BARU YANG DIMINTA */}
                     <th className="py-3 px-4 text-right bg-blue-50">Total Jasa (Estimasi Lunas)</th>
                     <th className="py-3 px-4 text-right text-blue-800">Tagihan Jasa / Bln</th>
-                    
                     <th className="py-3 px-4 text-center">Tenor & Jasa</th>
                     <th className="py-3 px-4 text-right text-amber-800">Sisa Pokok</th>
                     <th className="py-3 px-4 text-center">Kartu Angsuran</th>
@@ -1128,10 +1141,10 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {semuaPinjaman.length === 0 ? (
+                  {semuaPinjamanTabel.length === 0 ? (
                     <tr><td colSpan={9} className="py-8 text-center text-slate-400">Tidak ada data pinjaman yang cocok.</td></tr>
                   ) : (
-                    semuaPinjaman.map((p: any) => {
+                    semuaPinjamanTabel.map((p: any) => {
                       const jasaPerBulan = Math.round(p.jumlahPinjaman * (p.bungaPersen / 100));
                       const totalJasaEstimasiLunas = jasaPerBulan * p.tenorBulan;
                       
@@ -1141,7 +1154,6 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                           <td className="py-3 px-4 font-bold text-emerald-900 cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>{p.noAnggota} - {p.namaAnggota} <span className="text-[10px] text-slate-500 font-normal ml-1">({p.resortAnggota})</span></td>
                           <td className="py-3 px-4 text-right cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>Rp {p.jumlahPinjaman.toLocaleString('id-ID')}</td>
                           
-                          {/* RENDER KOLOM BARU */}
                           <td className="py-3 px-4 text-right cursor-pointer font-bold text-blue-700 bg-blue-50/40" onClick={() => setKartuPinjamanModal(p)}>Rp {totalJasaEstimasiLunas.toLocaleString('id-ID')}</td>
                           <td className="py-3 px-4 text-right cursor-pointer font-semibold text-blue-900" onClick={() => setKartuPinjamanModal(p)}>Rp {jasaPerBulan.toLocaleString('id-ID')}</td>
 
@@ -1177,21 +1189,21 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                     })
                   )}
                   {/* BARIS TOTAL (SUMMARY ROW) UNTUK TABEL PINJAMAN */}
-                  {semuaPinjaman.length > 0 && (
+                  {semuaPinjamanTabel.length > 0 && (
                     <tr className="bg-slate-200 font-extrabold text-slate-800 border-t-2 border-slate-400">
                       <td colSpan={2} className="py-3 px-4 text-right uppercase">Total:</td>
                       <td className="py-3 px-4 text-right">
-                        Rp {semuaPinjaman.reduce((acc: number, p: any) => acc + p.jumlahPinjaman, 0).toLocaleString('id-ID')}
+                        Rp {semuaPinjamanTabel.reduce((acc: number, p: any) => acc + p.jumlahPinjaman, 0).toLocaleString('id-ID')}
                       </td>
                       <td className="py-3 px-4 text-right bg-blue-100 text-blue-800">
-                        Rp {semuaPinjaman.reduce((acc: number, p: any) => acc + (Math.round(p.jumlahPinjaman * (p.bungaPersen / 100)) * p.tenorBulan), 0).toLocaleString('id-ID')}
+                        Rp {semuaPinjamanTabel.reduce((acc: number, p: any) => acc + (Math.round(p.jumlahPinjaman * (p.bungaPersen / 100)) * p.tenorBulan), 0).toLocaleString('id-ID')}
                       </td>
                       <td className="py-3 px-4 text-right text-blue-900">
-                        Rp {semuaPinjaman.reduce((acc: number, p: any) => acc + Math.round(p.jumlahPinjaman * (p.bungaPersen / 100)), 0).toLocaleString('id-ID')}
+                        Rp {semuaPinjamanTabel.reduce((acc: number, p: any) => acc + Math.round(p.jumlahPinjaman * (p.bungaPersen / 100)), 0).toLocaleString('id-ID')}
                       </td>
                       <td className="py-3 px-4"></td>
                       <td className="py-3 px-4 text-right text-amber-900">
-                        Rp {semuaPinjaman.reduce((acc: number, p: any) => acc + p.sisaPinjaman, 0).toLocaleString('id-ID')}
+                        Rp {semuaPinjamanTabel.reduce((acc: number, p: any) => acc + p.sisaPinjaman, 0).toLocaleString('id-ID')}
                       </td>
                       <td colSpan={2}></td>
                     </tr>
