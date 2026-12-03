@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState } from 'react'
 import { useSession, signIn, signOut } from 'next-auth/react'
 import {
   tambahAnggota,
@@ -14,7 +14,11 @@ import {
   hapusRiwayatSimpanan,
   hapusRiwayatAngsuran,
   tambahJasaSatuAnggota, 
-  hapusJasaSatuAnggota   
+  hapusJasaSatuAnggota,
+  editAnggotaLengkap, // <-- Fungsi tambahan dari actions
+  editMutasiTabungan, // <-- Fungsi tambahan dari actions
+  editPinjamanLengkap, // <-- Fungsi tambahan dari actions
+  editAngsuranLengkap // <-- Fungsi tambahan dari actions
 } from './actions'
 import { hitungPinjaman, OPSI_TENOR_PINJAMAN } from '@/lib/kalkulator'
 import {
@@ -45,7 +49,8 @@ import {
   Search,
   Map,
   Plus,          
-  MinusCircle    
+  MinusCircle,
+  Edit2          // <-- Ikon Edit
 } from 'lucide-react'
 
 // Fungsi membaca rincian keterangan buku tabungan
@@ -79,81 +84,85 @@ function parseRincianSimpanan(row: any) {
   }
 }
 
-// LOGIKA BARU: TUNGGAKAN DIHITUNG BERDASARKAN SELISIH TANGGAL (BUKAN JUMLAH TRANSAKSI)
-function hitungTunggakanJasa(pinjaman: any) {
-  if (pinjaman.status !== 'Aktif') return 0;
+// LOGIKA TUNGGAKAN JASA & POKOK
+function hitungTunggakan(pinjaman: any) {
+  if (pinjaman.status !== 'Aktif') return { jasa: 0, pokok: 0 };
   
   const tglPinjam = new Date(pinjaman.tglPencairan);
   const now = new Date();
   
-  // Hitung selisih bulan sebenarnya
   let blnBerjalan = (now.getFullYear() - tglPinjam.getFullYear()) * 12 + (now.getMonth() - tglPinjam.getMonth());
-  
-  // Jika hari ini belum melewati tanggal jatuh tempo di bulan tersebut, kurangi 1
   if (now.getDate() < tglPinjam.getDate()) {
      blnBerjalan -= 1;
   }
-  
-  // Minimal tetap ditagih 1 bulan (untuk bulan pertama)
   blnBerjalan = Math.max(1, blnBerjalan);
-  
-  // Maksimal tagihan tidak melebihi total tenor
   blnBerjalan = Math.min(blnBerjalan, pinjaman.tenorBulan);
 
+  // Tunggakan Jasa
   const targetJasa = Math.round(pinjaman.jumlahPinjaman * (pinjaman.bungaPersen / 100)) * blnBerjalan;
-  const tunggakan = targetJasa - (pinjaman.jasaTerbayar || 0);
+  const tunggakanJasa = targetJasa - (pinjaman.jasaTerbayar || 0);
+
+  // Tunggakan Pokok
+  const angsuranPokokPerBulan = Math.round(pinjaman.jumlahPinjaman / pinjaman.tenorBulan);
+  const targetPokok = angsuranPokokPerBulan * blnBerjalan;
+  const pokokTelahDibayar = (pinjaman.riwayatAngsuran || []).reduce((acc: number, val: any) => acc + (val.bayarPokok || 0), 0);
+  const tunggakanPokok = targetPokok - pokokTelahDibayar;
   
-  return tunggakan > 0 ? tunggakan : 0;
+  return {
+    jasa: tunggakanJasa > 0 ? tunggakanJasa : 0,
+    pokok: tunggakanPokok > 0 ? tunggakanPokok : 0
+  };
+}
+
+// Logika lama dipertahankan
+function hitungTunggakanJasa(pinjaman: any) {
+  return hitungTunggakan(pinjaman).jasa;
 }
 
 export default function DashboardClient({ initialAnggota }: { initialAnggota: any[] }) {
-  // STATE AUTENTIKASI NEXT-AUTH
   const { data: session, status } = useSession()
   const [isKetuaMode, setIsKetuaMode] = useState(false)
-  
-  // ROLE: Jika ada session Google -> ADMIN. Jika mode ketua diklik -> KETUA.
   const role = session ? 'ADMIN' : (isKetuaMode ? 'KETUA' : null)
 
   const [activeTab, setActiveTab] = useState<
     'RINGKASAN' | 'ANGGOTA' | 'PINJAMAN' | 'BUKU_TABUNGAN' | 'TABEL_JASA_05' | 'INPUT_TRANSAKSI'
   >('RINGKASAN')
 
-  // Logika Filter Anggota & PENCARIAN (SEARCH) - TAB ANGGOTA
   const [tampilkanAnggota, setTampilkanAnggota] = useState<'Aktif' | 'Keluar'>('Aktif')
   const [searchQuery, setSearchQuery] = useState('') 
   const [selectedResortFilter, setSelectedResortFilter] = useState<string | null>(null)
 
-  // STATE UNTUK DROPDOWN RESORT DI FORM TRANSAKSI, PINJAMAN & BUKU TABUNGAN
   const [resortTransaksiForm, setResortTransaksiForm] = useState<string>('')
   const [resortPinjamForm, setResortPinjamForm] = useState<string>('')
   const [resortBayarForm, setResortBayarForm] = useState<string>('')
   const [resortBukuForm, setResortBukuForm] = useState<string>('') 
   const [resortJasaTabelForm, setResortJasaTabelForm] = useState<string>('') 
 
-  // STATE UNTUK PENCARIAN DI DALAM FORMULIR
   const [searchFormPencairan, setSearchFormPencairan] = useState('')
   const [searchFormAngsuran, setSearchFormAngsuran] = useState('')
   const [searchFormTransaksi, setSearchFormTransaksi] = useState('')
 
-  // STATE SEARCH UNTUK MASING-MASING TAB
   const [searchPinjamanQuery, setSearchPinjamanQuery] = useState('')
   const [searchBukuQuery, setSearchBukuQuery] = useState('')
   const [searchJasaQuery, setSearchJasaQuery] = useState('')
 
-  // STATE UNTUK LOADING TOMBOL JASA 0.5 (Mencegah double click)
   const [loadingAksiJasa, setLoadingAksiJasa] = useState<string | null>(null)
+
+  // STATE MODALS EDIT
+  const [editAnggotaModal, setEditAnggotaModal] = useState<any | null>(null)
+  const [editMutasiModal, setEditMutasiModal] = useState<{ id: string, tgl: string, ket: string, kredit: number, debet: number, anggotaId: string } | null>(null)
+  const [editPinjamanModal, setEditPinjamanModal] = useState<any | null>(null)
+  const [editAngsuranModal, setEditAngsuranModal] = useState<{ id: string, pinjamanId: string, tgl: string, pokok: number, jasa: number } | null>(null)
 
   const daftarAnggotaAktif = initialAnggota.filter((a) => a.statusAnggota !== 'Keluar')
   const daftarAnggotaKeluar = initialAnggota.filter((a) => a.statusAnggota === 'Keluar')
   
   let anggotaYgDitampilkan = tampilkanAnggota === 'Aktif' ? daftarAnggotaAktif : daftarAnggotaKeluar
 
-  // TERAPKAN FILTER RESORT
   if (selectedResortFilter) {
     anggotaYgDitampilkan = anggotaYgDitampilkan.filter(a => a.resort === selectedResortFilter)
   }
 
-  // TERAPKAN FILTER PENCARIAN ANGGOTA
   if (searchQuery.trim() !== '') {
     const query = searchQuery.toLowerCase()
     anggotaYgDitampilkan = anggotaYgDitampilkan.filter(a => 
@@ -163,12 +172,10 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
     )
   }
 
-  // Logika Kelompok Resort
   const resortUnikDariDB = Array.from(new Set(initialAnggota.map((a) => a.resort).filter(Boolean)))
   const defaultResorts = ['Resort 1', 'Resort 2', 'Resort 3', 'Resort 4', 'Resort 5', 'Resort 6', 'Resort 7', 'Resort 8', 'Resort 9', 'Resort 10']
   const gabunganResort = Array.from(new Set([...defaultResorts, ...resortUnikDariDB])).sort()
   
-  // LOGIKA GLOBAL KELOMPOK RESORT (STATISTIK PER RESORT + TUNGGAKAN)
   const ringkasanResortGlobal = gabunganResort.map(resortName => {
     const membersInResort = initialAnggota.filter(a => a.resort === resortName && a.statusAnggota === 'Aktif')
     const totalSimpanan = membersInResort.reduce((sum, a) => sum + a.simpananPokok + a.simpananWajib + a.simpananSukarela, 0)
@@ -179,7 +186,6 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
     const totalPeminjam = allActiveLoans.length
     const totalSisaPokok = allActiveLoans.reduce((sum, p) => sum + p.sisaPinjaman, 0)
     
-    // Target Jasa: Total ekspektasi jasa per bulan dari SEMUA pinjaman (Aktif + Lunas)
     const targetJasa = allLoansEver.reduce((sum, p) => {
        const jasaPerBulan = Math.round(p.jumlahPinjaman * (p.bungaPersen/100));
        return sum + (jasaPerBulan * p.tenorBulan);
@@ -187,8 +193,6 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
 
     const targetPenalti = allActiveLoans.reduce((sum, p) => sum + hitungTunggakanJasa(p), 0)
     const totalTunggakan = allActiveLoans.reduce((sum, p) => sum + hitungTunggakanJasa(p), 0)
-
-    // Hitung Tagihan Jasa / Bln dari total pinjaman aktif di resort ini
     const tagihanJasaBln = allActiveLoans.reduce((sum, p) => sum + Math.round(p.jumlahPinjaman * (p.bungaPersen / 100)), 0)
 
     return {
@@ -198,7 +202,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
       totalPeminjam,
       totalSisaPokok,
       targetJasa,
-      targetPenalti, // Tetap dipakai tapi dirender dengan teks berbeda di UI
+      targetPenalti,
       totalTunggakan,
       tagihanJasaBln 
     }
@@ -214,7 +218,6 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
     }
   }
 
-  // Modals
   const [selectedAnggotaId, setSelectedAnggotaId] = useState<string>(initialAnggota[0]?.id || '')
   const [detailAnggotaModal, setDetailAnggotaModal] = useState<any | null>(null)
   const [kartuPinjamanModal, setKartuPinjamanModal] = useState<any | null>(null)
@@ -228,7 +231,6 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
     keterangan: string
   } | null>(null)
 
-  // Form Pinjaman
   const todayStr = new Date().toISOString().slice(0, 10)
   const [peminjamIdForm, setPeminjamIdForm] = useState<string>('')
   const [simPinjaman, setSimPinjaman] = useState<number>(5000000)
@@ -237,7 +239,6 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
 
   const [tenorNum, bungaNum] = paketTenor.split('-').map(Number)
 
-  // Form Bayar Angsuran
   const [selectedPinjamanBayarId, setSelectedPinjamanBayarId] = useState<string>('')
   const [inputBayarPokok, setInputBayarPokok] = useState<number>(0)
   const [inputBayarJasa, setInputBayarJasa] = useState<number>(0)
@@ -252,21 +253,19 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
 
   const hasilSimulasi = hitungPinjaman(simPinjaman, tenorNum, bungaNum, saldoSimpananPeminjam)
 
-  // Statistik Koperasi (Hanya dari anggota Aktif)
   const totalAnggotaAktifCount = daftarAnggotaAktif.length
   const totalSimpananPokok = daftarAnggotaAktif.reduce((acc, a) => acc + a.simpananPokok, 0)
   const totalSimpananWajib = daftarAnggotaAktif.reduce((acc, a) => acc + a.simpananWajib, 0)
   const totalSimpananSukarela = daftarAnggotaAktif.reduce((acc, a) => acc + a.simpananSukarela, 0)
   const totalSeluruhSimpanan = totalSimpananPokok + totalSimpananWajib + totalSimpananSukarela
 
-  // Mengumpulkan data pinjaman tanpa filter search dulu untuk Ringkasan Atas
   const semuaPinjamanGlobal = initialAnggota.flatMap((a) =>
     a.pinjaman.map((p: any) => ({
       ...p,
       namaAnggota: a.namaLengkap,
       noAnggota: a.noAnggota,
       alamatAnggota: a.alamat,
-      resortAnggota: a.resort // Perlu untuk filter
+      resortAnggota: a.resort
     }))
   )
   const semuaPinjamanAktifGlobal = semuaPinjamanGlobal.filter((p: any) => p.status === 'Aktif')
@@ -278,7 +277,6 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
   )
   const totalJasaSudahMasukGlobal = semuaPinjamanGlobal.reduce((acc, p) => acc + (p.jasaTerbayar || 0), 0)
 
-  // Terapkan Filter Pencarian HANYA untuk Tabel Pinjaman di Bawah
   let semuaPinjamanTabel = [...semuaPinjamanGlobal];
   if (searchPinjamanQuery.trim() !== '') {
     const pq = searchPinjamanQuery.toLowerCase()
@@ -289,7 +287,6 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
     )
   }
 
-  // Pisahkan yang aktif untuk ditampilkan di tabel
   const semuaPinjamanAktifTabel = semuaPinjamanTabel.filter((p: any) => p.status === 'Aktif')
 
   const semuaRiwayatBayar = semuaPinjamanGlobal
@@ -298,6 +295,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
         ...r,
         namaAnggota: p.namaAnggota,
         noAnggota: p.noAnggota,
+        resortAnggota: p.resortAnggota,
         pokokAwal: p.jumlahPinjaman,
         tenorBulan: p.tenorBulan,
         bungaPersen: p.bungaPersen,
@@ -896,6 +894,9 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                                 <button onClick={() => exportSatuAnggotaCSV(a)} className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded text-xs font-semibold">
                                   CSV
                                 </button>
+                                {role === 'ADMIN' && (
+                                  <button onClick={() => setEditAnggotaModal(a)} className="bg-amber-100 hover:bg-amber-200 text-amber-800 px-2 py-1 rounded transition" title="Edit Anggota"><Edit2 className="w-3.5 h-3.5" /></button>
+                                )}
                               </div>
 
                               {role === 'ADMIN' && (
@@ -953,6 +954,27 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                 </tbody>
               </table>
             </div>
+
+            {/* MODAL EDIT DATA ANGGOTA */}
+            {editAnggotaModal && (
+              <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+                <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 border border-slate-300">
+                  <h3 className="font-bold text-slate-800 mb-4 flex items-center gap-2"><Edit2 className="w-5 h-5 text-amber-600" /> Edit Data Anggota</h3>
+                  <form action={async (formData) => {
+                    const res = await editAnggotaLengkap(formData);
+                    if (res?.error) { alert(res.error); } else { alert("Data anggota berhasil diupdate!"); setEditAnggotaModal(null); }
+                  }} className="space-y-3">
+                    <input type="hidden" name="anggotaId" value={editAnggotaModal.id} />
+                    <div><label className="block text-xs font-bold text-slate-700 mb-1">No Anggota</label><input type="text" name="noAnggota" defaultValue={editAnggotaModal.noAnggota} required className="w-full border rounded px-3 py-2 text-sm" /></div>
+                    <div><label className="block text-xs font-bold text-slate-700 mb-1">Nama Lengkap</label><input type="text" name="namaLengkap" defaultValue={editAnggotaModal.namaLengkap} required className="w-full border rounded px-3 py-2 text-sm" /></div>
+                    <div><label className="block text-xs font-bold text-slate-700 mb-1">No KTP (NIK)</label><input type="text" name="noKtp" defaultValue={editAnggotaModal.noKtp} required className="w-full border rounded px-3 py-2 text-sm" /></div>
+                    <div><label className="block text-xs font-bold text-slate-700 mb-1">Alamat</label><input type="text" name="alamat" defaultValue={editAnggotaModal.alamat} required className="w-full border rounded px-3 py-2 text-sm" /></div>
+                    <div><label className="block text-xs font-bold text-slate-700 mb-1">Resort</label><select name="resort" defaultValue={editAnggotaModal.resort} required className="w-full border rounded px-3 py-2 text-sm font-bold text-emerald-800">{daftarResortMode.map((r, i) => (<option key={i} value={r}>{r}</option>))}</select></div>
+                    <div className="flex justify-end gap-2 pt-3"><button type="button" onClick={() => setEditAnggotaModal(null)} className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-lg text-sm font-semibold transition">Batal</button><button type="submit" className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg text-sm font-semibold shadow transition">Simpan Perubahan</button></div>
+                  </form>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -963,6 +985,8 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
           <div className="space-y-6">
             {role === 'ADMIN' && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                
+                {/* PENCARIAN PINJAMAN BARU */}
                 <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
                   <h2 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
                     <CreditCard className="w-5 h-5 text-emerald-700" /> Pencairan Pinjaman Baru
@@ -1131,18 +1155,19 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                   <tr>
                     <th className="py-3 px-4">Tgl Pinjam</th>
                     <th className="py-3 px-4">Anggota</th>
+                    <th className="py-3 px-4 text-center">Resort</th>
                     <th className="py-3 px-4 text-right">Pokok Awal</th>
                     <th className="py-3 px-4 text-right bg-blue-50">Total Jasa (Estimasi Lunas)</th>
                     <th className="py-3 px-4 text-right text-blue-800">Tagihan Jasa / Bln</th>
                     <th className="py-3 px-4 text-center">Tenor & Jasa</th>
                     <th className="py-3 px-4 text-right text-amber-800">Sisa Pokok</th>
                     <th className="py-3 px-4 text-center">Kartu Angsuran</th>
-                    {role === 'ADMIN' && <th className="py-3 px-4 text-center text-red-600">Hapus Pinjaman</th>}
+                    {role === 'ADMIN' && <th className="py-3 px-4 text-center text-red-600">Aksi (Admin)</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
                   {semuaPinjamanTabel.length === 0 ? (
-                    <tr><td colSpan={9} className="py-8 text-center text-slate-400">Tidak ada data pinjaman yang cocok.</td></tr>
+                    <tr><td colSpan={10} className="py-8 text-center text-slate-400">Tidak ada data pinjaman yang cocok.</td></tr>
                   ) : (
                     semuaPinjamanTabel.map((p: any) => {
                       const jasaPerBulan = Math.round(p.jumlahPinjaman * (p.bungaPersen / 100));
@@ -1151,7 +1176,8 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                       return (
                         <tr key={p.id} className={`transition ${p.status === 'Lunas' ? 'bg-slate-50 opacity-75' : 'hover:bg-emerald-50'}`}>
                           <td className="py-3 px-4 font-mono text-xs cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>{new Date(p.tglPencairan).toLocaleDateString('id-ID')}</td>
-                          <td className="py-3 px-4 font-bold text-emerald-900 cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>{p.noAnggota} - {p.namaAnggota} <span className="text-[10px] text-slate-500 font-normal ml-1">({p.resortAnggota})</span></td>
+                          <td className="py-3 px-4 font-bold text-emerald-900 cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>{p.noAnggota} - {p.namaAnggota}</td>
+                          <td className="py-3 px-4 text-center cursor-pointer" onClick={() => setKartuPinjamanModal(p)}><span className="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded text-[10px] font-bold border border-emerald-200">{p.resortAnggota}</span></td>
                           <td className="py-3 px-4 text-right cursor-pointer" onClick={() => setKartuPinjamanModal(p)}>Rp {p.jumlahPinjaman.toLocaleString('id-ID')}</td>
                           
                           <td className="py-3 px-4 text-right cursor-pointer font-bold text-blue-700 bg-blue-50/40" onClick={() => setKartuPinjamanModal(p)}>Rp {totalJasaEstimasiLunas.toLocaleString('id-ID')}</td>
@@ -1165,23 +1191,27 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                           
                           <td className="py-3 px-4 text-center"><button onClick={() => setKartuPinjamanModal(p)} className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1 rounded text-xs font-semibold">Buka Kartu</button></td>
                           
-                          {/* TOMBOL HAPUS PINJAMAN PERMANEN */}
+                          {/* TOMBOL EDIT PINJAMAN & HAPUS PINJAMAN PERMANEN */}
                           {role === 'ADMIN' && (
                             <td className="py-3 px-4 text-center">
-                              <form action={hapusRiwayatPinjaman}>
-                                <input type="hidden" name="pinjamanId" value={p.id} />
-                                <button 
-                                  type="submit" 
-                                  className="text-red-500 hover:text-red-700 hover:bg-red-50 p-1.5 rounded transition"
-                                  onClick={(e) => {
-                                    if(!confirm(`HAPUS PINJAMAN INI?\nData pokok hutang dan seluruh riwayat pembayaran angsuran untuk pinjaman ini akan dihapus permanen.\n(Sisa Hutang: Rp ${p.sisaPinjaman.toLocaleString('id-ID')})\nLanjutkan?`)) {
-                                      e.preventDefault();
-                                    }
-                                  }}
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              </form>
+                              <div className="flex justify-center gap-1.5">
+                                <button type="button" title="Edit Data Pinjaman" className="text-amber-600 hover:text-amber-800 hover:bg-amber-50 p-1.5 rounded transition" onClick={() => setEditPinjamanModal({ id: p.id, nama: p.namaAnggota, noAnggota: p.noAnggota, tglSaatIni: new Date(p.tglPencairan).toISOString().slice(0, 10), pokokAwal: p.jumlahPinjaman, paketTenorSekarang: `${p.tenorBulan}-${p.bungaPersen}` })}><Edit2 className="w-4 h-4" /></button>
+                                <form action={hapusRiwayatPinjaman}>
+                                  <input type="hidden" name="pinjamanId" value={p.id} />
+                                  <button 
+                                    type="submit" 
+                                    title="Hapus Pinjaman Permanen"
+                                    className="text-red-500 hover:text-red-700 hover:bg-red-50 p-1.5 rounded transition"
+                                    onClick={(e) => {
+                                      if(!confirm(`HAPUS PINJAMAN INI?\nData pokok hutang dan seluruh riwayat pembayaran angsuran untuk pinjaman ini akan dihapus permanen.\nLanjutkan?`)) {
+                                        e.preventDefault();
+                                      }
+                                    }}
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </form>
+                              </div>
                             </td>
                           )}
                         </tr>
@@ -1191,26 +1221,38 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                   {/* BARIS TOTAL (SUMMARY ROW) UNTUK TABEL PINJAMAN */}
                   {semuaPinjamanTabel.length > 0 && (
                     <tr className="bg-slate-200 font-extrabold text-slate-800 border-t-2 border-slate-400">
-                      <td colSpan={2} className="py-3 px-4 text-right uppercase">Total:</td>
-                      <td className="py-3 px-4 text-right">
-                        Rp {semuaPinjamanTabel.reduce((acc: number, p: any) => acc + p.jumlahPinjaman, 0).toLocaleString('id-ID')}
-                      </td>
-                      <td className="py-3 px-4 text-right bg-blue-100 text-blue-800">
-                        Rp {semuaPinjamanTabel.reduce((acc: number, p: any) => acc + (Math.round(p.jumlahPinjaman * (p.bungaPersen / 100)) * p.tenorBulan), 0).toLocaleString('id-ID')}
-                      </td>
-                      <td className="py-3 px-4 text-right text-blue-900">
-                        Rp {semuaPinjamanTabel.reduce((acc: number, p: any) => acc + Math.round(p.jumlahPinjaman * (p.bungaPersen / 100)), 0).toLocaleString('id-ID')}
-                      </td>
+                      <td colSpan={3} className="py-3 px-4 text-right uppercase">Total:</td>
+                      <td className="py-3 px-4 text-right">Rp {semuaPinjamanTabel.reduce((acc: number, p: any) => acc + p.jumlahPinjaman, 0).toLocaleString('id-ID')}</td>
+                      <td className="py-3 px-4 text-right bg-blue-100 text-blue-800">Rp {semuaPinjamanTabel.reduce((acc: number, p: any) => acc + (Math.round(p.jumlahPinjaman * (p.bungaPersen / 100)) * p.tenorBulan), 0).toLocaleString('id-ID')}</td>
+                      <td className="py-3 px-4 text-right text-blue-900">Rp {semuaPinjamanTabel.reduce((acc: number, p: any) => acc + Math.round(p.jumlahPinjaman * (p.bungaPersen / 100)), 0).toLocaleString('id-ID')}</td>
                       <td className="py-3 px-4"></td>
-                      <td className="py-3 px-4 text-right text-amber-900">
-                        Rp {semuaPinjamanTabel.reduce((acc: number, p: any) => acc + p.sisaPinjaman, 0).toLocaleString('id-ID')}
-                      </td>
+                      <td className="py-3 px-4 text-right text-amber-900">Rp {semuaPinjamanTabel.reduce((acc: number, p: any) => acc + p.sisaPinjaman, 0).toLocaleString('id-ID')}</td>
                       <td colSpan={2}></td>
                     </tr>
                   )}
                 </tbody>
               </table>
             </div>
+
+            {/* MODAL EDIT PINJAMAN */}
+            {editPinjamanModal && (
+              <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+                <div className="bg-white rounded-xl shadow-2xl max-w-sm w-full p-6 border border-slate-300">
+                  <h3 className="font-bold text-slate-800 mb-4 flex items-center gap-2"><Edit2 className="w-5 h-5 text-amber-600" /> Edit Data Pinjaman</h3>
+                  <p className="text-xs text-slate-600 mb-4 border-b border-slate-100 pb-3">Edit pinjaman milik <strong>{editPinjamanModal.nama} ({editPinjamanModal.noAnggota})</strong>.</p>
+                  <form action={async (formData) => { 
+                    const res = await editPinjamanLengkap(formData);
+                    if (res?.error) { alert(res.error); } else { alert("Data Pinjaman berhasil diubah! Sisa pinjaman dikalkulasi ulang otomatis."); setEditPinjamanModal(null); }
+                  }} className="space-y-4">
+                    <input type="hidden" name="pinjamanId" value={editPinjamanModal.id} />
+                    <div><label className="block text-xs font-bold text-slate-700 mb-1">Tanggal Pencairan</label><input type="date" name="tglBaru" defaultValue={editPinjamanModal.tglSaatIni} required className="w-full border rounded-lg px-3 py-2 text-sm font-mono" /></div>
+                    <div><label className="block text-xs font-bold text-slate-700 mb-1">Pokok Pinjaman Awal (Rp)</label><input type="number" name="pokokAwalBaru" defaultValue={editPinjamanModal.pokokAwal} required className="w-full border rounded-lg px-3 py-2 text-sm" /></div>
+                    <div><label className="block text-xs font-bold text-slate-700 mb-1">Tenor & Bunga (Baru)</label><select name="paketTenor" defaultValue={editPinjamanModal.paketTenorSekarang} className="w-full border rounded-lg px-3 py-2 text-sm">{OPSI_TENOR_PINJAMAN.map((opt) => (<option key={opt.id} value={opt.id}>{opt.label}</option>))}</select></div>
+                    <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={() => setEditPinjamanModal(null)} className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-lg text-sm font-semibold transition">Batal</button><button type="submit" className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg text-sm font-semibold shadow transition">Simpan Perubahan</button></div>
+                  </form>
+                </div>
+              </div>
+            )}
 
             <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-x-auto">
               <div className="p-4 bg-amber-700 text-white flex justify-between items-center">
@@ -1222,6 +1264,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                   <tr>
                     <th className="py-3 px-4">Tanggal Bayar</th>
                     <th className="py-3 px-4">Nasabah / Anggota</th>
+                    <th className="py-3 px-4 text-center">Resort</th>
                     <th className="py-3 px-4 text-right bg-amber-50">Bayar Pokok</th>
                     <th className="py-3 px-4 text-right bg-blue-50">Bayar Jasa</th>
                     <th className="py-3 px-4 text-right font-bold">Total Setoran</th>
@@ -1235,6 +1278,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                       <tr key={bayar.id} className="hover:bg-slate-50">
                         <td className="py-3 px-4 font-mono text-xs">{new Date(bayar.tglBayar).toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' })}</td>
                         <td className="py-3 px-4 font-medium">{bayar.noAnggota} - {bayar.namaAnggota}</td>
+                        <td className="py-3 px-4 text-center"><span className="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded text-[10px] font-bold border border-emerald-200">{bayar.resortAnggota}</span></td>
                         <td className="py-3 px-4 text-right font-bold text-amber-800 bg-amber-50/40">Rp {bayar.bayarPokok.toLocaleString('id-ID')}</td>
                         <td className="py-3 px-4 text-right font-bold text-blue-800 bg-blue-50/40">Rp {bayar.bayarJasa.toLocaleString('id-ID')}</td>
                         <td className="py-3 px-4 text-right font-extrabold text-emerald-700">Rp {totalBayar.toLocaleString('id-ID')}</td>
@@ -1253,7 +1297,6 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
           <div className="space-y-6">
             <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 flex flex-wrap justify-between items-center gap-4 print:hidden">
               
-              {/* FILTER RESORT BUKU SIMPANAN */}
               <div className="flex flex-col gap-1 w-full md:w-auto">
                 <label className="text-xs font-bold text-emerald-700">Filter Resort (Opsional)</label>
                 <select value={resortBukuForm} onChange={(e) => { setResortBukuForm(e.target.value); setSelectedAnggotaId('') }} className="w-full md:w-48 border border-emerald-200 bg-emerald-50 rounded-lg px-3 py-2 text-sm text-emerald-900">
@@ -1328,7 +1371,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                       <th className="border border-slate-800 py-1 px-2 text-center w-20">Wajib</th>
                       <th className="border border-slate-800 py-1 px-2 text-center w-24">Sukarela</th>
                       <th className="border border-slate-800 py-1 px-2 text-center w-20">Lain-lain</th>
-                      <th className="border border-slate-800 py-1 px-1 text-center w-12 print:hidden bg-slate-100">Kuitansi</th>
+                      <th className="border border-slate-800 py-1 px-1 text-center w-12 print:hidden bg-slate-100">Aksi</th>
                       {role === 'ADMIN' && <th className="border border-slate-800 py-1 px-1 text-center w-12 print:hidden text-red-600 bg-red-50">Hapus</th>}
                     </tr>
                   </thead>
@@ -1358,11 +1401,12 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                           <td className="border-x border-slate-800 py-1.5 px-2 text-center font-sans text-[10px] text-slate-500">Paraf</td>
                           
                           <td className="border-x border-slate-800 py-1.5 px-1 text-center print:hidden font-sans">
-                            <button
-                              onClick={() => setKuitansiModal({ noKuitansi: noBukti, tanggal: new Date(row.tgl).toLocaleDateString('id-ID'), namaAnggota: anggotaTerpilih.namaLengkap, noAnggota: anggotaTerpilih.noAnggota, jenisTransaksi: row.sandi === 'ANGSURAN' ? 'PEMBAYARAN ANGSURAN PINJAMAN' : isPengurangan ? 'PENGAMBILAN / PENARIKAN SIMPANAN' : 'SETORAN SIMPANAN ANGGOTA', nominal: nominalKuitansi, keterangan: row.keterangan })}
-                              className="inline-flex justify-center items-center bg-emerald-100 hover:bg-emerald-200 text-emerald-800 p-1.5 rounded transition"
-                              title="Cetak Kuitansi"
-                            ><Receipt className="w-3.5 h-3.5" /></button>
+                            <div className="flex flex-col gap-1 justify-center items-center">
+                              <button onClick={() => setKuitansiModal({ noKuitansi: noBukti, tanggal: new Date(row.tgl).toLocaleDateString('id-ID'), namaAnggota: anggotaTerpilih.namaLengkap, noAnggota: anggotaTerpilih.noAnggota, jenisTransaksi: row.sandi === 'ANGSURAN' ? 'PEMBAYARAN ANGSURAN PINJAMAN' : isPengurangan ? 'PENGAMBILAN / PENARIKAN SIMPANAN' : 'SETORAN SIMPANAN ANGGOTA', nominal: nominalKuitansi, keterangan: row.keterangan })} className="inline-flex justify-center items-center bg-emerald-100 hover:bg-emerald-200 text-emerald-800 p-1.5 rounded transition" title="Cetak Kuitansi"><Receipt className="w-3.5 h-3.5" /></button>
+                              {role === 'ADMIN' && row.sandi !== 'AWAL' && row.sandi !== 'ANGSURAN' && row.sandi !== 'JASA_05' && (
+                                <button onClick={() => setEditMutasiModal({ id: row.id, tgl: new Date(row.tgl).toISOString().slice(0, 10), ket: r.uraian, kredit: row.kredit, debet: row.debet, anggotaId: anggotaTerpilih.id })} className="inline-flex justify-center items-center bg-amber-100 hover:bg-amber-200 text-amber-800 p-1.5 rounded transition" title="Edit Mutasi Manual"><Edit2 className="w-3.5 h-3.5" /></button>
+                              )}
+                            </div>
                           </td>
 
                           {/* TOMBOL HAPUS RIWAYAT TABUNGAN */}
@@ -1400,6 +1444,29 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
               </div>
             ) : (
               <div className="bg-white p-8 rounded-xl text-center text-slate-400 border border-slate-200">Silakan pilih anggota terlebih dahulu.</div>
+            )}
+            
+            {/* MODAL EDIT MUTASI */}
+            {editMutasiModal && (
+              <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+                <div className="bg-white rounded-xl shadow-2xl max-w-sm w-full p-6 border border-slate-300">
+                  <h3 className="font-bold text-slate-800 mb-4 flex items-center gap-2"><Edit2 className="w-5 h-5 text-amber-600" /> Edit Mutasi Simpanan</h3>
+                  <form action={async (formData) => { 
+                    const res = await editMutasiTabungan(formData);
+                    if (res?.success) { alert("Mutasi berhasil diperbarui! Saldo telah dikalkulasi ulang otomatis."); setEditMutasiModal(null); }
+                  }} className="space-y-4">
+                    <input type="hidden" name="mutasiId" value={editMutasiModal.id} />
+                    <input type="hidden" name="anggotaId" value={editMutasiModal.anggotaId} />
+                    <div><label className="block text-xs font-bold text-slate-700 mb-1">Tanggal</label><input type="date" name="tglBaru" defaultValue={editMutasiModal.tgl} required className="w-full border rounded-lg px-3 py-2 text-sm font-mono" /></div>
+                    <div><label className="block text-xs font-bold text-slate-700 mb-1">Uraian / Keterangan</label><input type="text" name="uraianBaru" defaultValue={editMutasiModal.ket} required className="w-full border rounded-lg px-3 py-2 text-sm" /></div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div><label className="block text-xs font-bold text-slate-700 mb-1 text-emerald-700">Kredit (Uang Masuk)</label><input type="number" name="kreditBaru" defaultValue={editMutasiModal.kredit} min={0} required className="w-full border rounded-lg px-3 py-2 text-sm" /></div>
+                      <div><label className="block text-xs font-bold text-slate-700 mb-1 text-red-700">Debet (Uang Keluar)</label><input type="number" name="debetBaru" defaultValue={editMutasiModal.debet} min={0} required className="w-full border rounded-lg px-3 py-2 text-sm" /></div>
+                    </div>
+                    <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={() => setEditMutasiModal(null)} className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-lg text-sm font-semibold transition">Batal</button><button type="submit" className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg text-sm font-semibold shadow transition">Simpan</button></div>
+                  </form>
+                </div>
+              </div>
             )}
           </div>
         )}
@@ -1605,11 +1672,11 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
       </main>
 
       {/* =========================================================================
-          MODAL TABEL KARTU ANGSURAN LENGKAP
+          MODAL TABEL KARTU ANGSURAN LENGKAP (REVISI LOGIKA TUNGGAKAN & EDIT)
       ========================================================================= */}
       {kartuPinjamanModal && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-3 md:p-6 print:static print:bg-white print:p-0 overflow-y-auto">
-          <div className="bg-sky-50 rounded-2xl shadow-2xl max-w-6xl w-full p-5 md:p-8 border-2 border-sky-300 print:shadow-none print:border-2 print:border-slate-900 print:bg-white max-h-[92vh] overflow-y-auto">
+          <div className="bg-sky-50 rounded-2xl shadow-2xl max-w-7xl w-full p-5 md:p-8 border-2 border-sky-300 print:shadow-none print:border-2 print:border-slate-900 print:bg-white max-h-[92vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-5 pb-3 border-b border-sky-200 print:hidden">
               <h3 className="font-bold text-slate-800 flex items-center gap-2 text-base">
                 <FileText className="w-5 h-5 text-sky-700" /> Kartu Angsuran Pinjaman Anggota
@@ -1643,11 +1710,13 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                     <th className="border border-slate-800 py-2 px-2 text-right">Jasa</th>
                     <th className="border border-slate-800 py-2 px-2 text-right">Jumlah Setor</th>
                     <th className="border border-slate-800 py-2 px-2 text-right">Jasa yang<br />belum dibayar</th>
+                    {/* KOLOM BARU TUNGGAKAN POKOK */}
+                    <th className="border border-slate-800 py-2 px-2 text-right">Tunggakan<br />Pokok</th>
+                    
                     <th className="border border-slate-800 py-2 px-2 text-center">Cicilan</th>
                     <th className="border border-slate-800 py-2 px-2 text-right">Sisa Pinjaman</th>
                     <th className="border border-slate-800 py-2 px-2 text-center">Tanda Tangan<br />Anggota</th>
-                    <th className="border border-slate-800 py-2 px-1 text-center print:hidden bg-slate-100 text-slate-700">Kuitansi</th>
-                    {role === 'ADMIN' && <th className="border border-slate-800 py-2 px-1 text-center print:hidden bg-red-50 text-red-700">Hapus</th>}
+                    <th className="border border-slate-800 py-2 px-1 text-center print:hidden bg-slate-100 text-slate-700">Aksi</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1658,39 +1727,43 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                     <td className="border-x border-slate-800 py-1.5 px-2 text-right">-</td>
                     <td className="border-x border-slate-800 py-1.5 px-2 text-right">-</td>
                     <td className="border-x border-slate-800 py-1.5 px-2 text-right">-</td>
+                    <td className="border-x border-slate-800 py-1.5 px-2 text-right">-</td> {/* Sel Tunggakan Pokok */}
                     <td className="border-x border-slate-800 py-1.5 px-2 text-center">Awal</td>
                     <td className="border-x border-slate-800 py-1.5 px-2 text-right font-bold">{kartuPinjamanModal.jumlahPinjaman.toLocaleString('id-ID')}</td>
                     <td className="border-x border-slate-800 py-1.5 px-2 text-center text-[10px] text-slate-400">-</td>
                     <td className="border-x border-slate-800 py-1.5 px-1 text-center print:hidden font-sans bg-slate-50">
                       <button onClick={() => setKuitansiModal({ noKuitansi: `KW-AWL-${kartuPinjamanModal.id.slice(0, 5).toUpperCase()}`, tanggal: new Date(kartuPinjamanModal.tglPencairan).toLocaleDateString('id-ID'), namaAnggota: kartuPinjamanModal.namaAnggota, noAnggota: kartuPinjamanModal.noAnggota, jenisTransaksi: 'PENCAIRAN PINJAMAN', nominal: kartuPinjamanModal.jumlahPinjaman, keterangan: `Pencairan Pokok Pinjaman Tenor ${kartuPinjamanModal.tenorBulan} Bulan (Jasa ${kartuPinjamanModal.bungaPersen}%/bln).` })} className="inline-flex justify-center items-center bg-emerald-100 hover:bg-emerald-200 text-emerald-800 p-1.5 rounded"><Receipt className="w-3.5 h-3.5" /></button>
                     </td>
-                    {role === 'ADMIN' && <td className="border-x border-slate-800 py-1.5 px-1 print:hidden bg-slate-50"></td>}
                   </tr>
 
                   {(() => {
                     const riwayatSorted = [...(kartuPinjamanModal.riwayatAngsuran || [])].sort((a,b) => new Date(a.tglBayar).getTime() - new Date(b.tglBayar).getTime());
                     let runningJasaPaid = 0;
+                    let runningPokokPaid = 0;
                     const tglPencairan = new Date(kartuPinjamanModal.tglPencairan);
                     const targetJasaBulanan = Math.round(kartuPinjamanModal.jumlahPinjaman * (kartuPinjamanModal.bungaPersen / 100));
+                    const targetPokokBulanan = Math.round(kartuPinjamanModal.jumlahPinjaman / kartuPinjamanModal.tenorBulan); 
 
                     return riwayatSorted.map((ang: any, idx: number) => {
                       const jumlahSetoran = (ang.bayarPokok || 0) + (ang.bayarJasa || 0);
                       runningJasaPaid += (ang.bayarJasa || 0);
+                      runningPokokPaid += (ang.bayarPokok || 0);
                       
-                      // Hitung selisih bulan dari tanggal pencairan dan tanggal bayar baris ini
                       const tglBayar = new Date(ang.tglBayar);
                       let blnDiff = (tglBayar.getFullYear() - tglPencairan.getFullYear()) * 12 + (tglBayar.getMonth() - tglPencairan.getMonth());
+                      if (tglBayar.getDate() < tglPencairan.getDate()) { blnDiff -= 1; }
                       
-                      // Jika bayarnya mendahului tanggal pencairan di bulan tersebut, kurangi 1
-                      if (tglBayar.getDate() < tglPencairan.getDate()) {
-                        blnDiff -= 1;
-                      }
-                      
-                      let bulanTarget = Math.max(1, blnDiff); // Minimal menarget 1 bulan
+                      let bulanTarget = Math.max(1, blnDiff); 
                       bulanTarget = Math.min(bulanTarget, kartuPinjamanModal.tenorBulan);
                       
                       const cumulativeTargetJasa = targetJasaBulanan * bulanTarget; 
-                      const tunggakanRow = cumulativeTargetJasa - runningJasaPaid; 
+                      const tunggakanRowJasa = cumulativeTargetJasa - runningJasaPaid; 
+
+                      const cumulativeTargetPokok = targetPokokBulanan * bulanTarget;
+                      const tunggakanRowPokok = cumulativeTargetPokok - runningPokokPaid;
+
+                      const displayTunggakanJasa = (kartuPinjamanModal.status === 'Lunas' || tunggakanRowJasa <= 0) ? 0 : tunggakanRowJasa;
+                      const displayTunggakanPokok = (kartuPinjamanModal.status === 'Lunas' || tunggakanRowPokok <= 0) ? 0 : tunggakanRowPokok;
 
                       return (
                         <tr key={ang.id} className="border-b border-slate-400 hover:bg-sky-50/50">
@@ -1698,24 +1771,32 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                           <td className="border-x border-slate-800 py-2 px-2 text-right text-amber-800 font-semibold">{(ang.bayarPokok || 0).toLocaleString('id-ID')}</td>
                           <td className="border-x border-slate-800 py-2 px-2 text-right text-blue-800 font-semibold">{(ang.bayarJasa || 0).toLocaleString('id-ID')}</td>
                           <td className="border-x border-slate-800 py-2 px-2 text-right font-bold text-emerald-800">{jumlahSetoran.toLocaleString('id-ID')}</td>
-                          <td className={`border-x border-slate-800 py-2 px-2 text-right font-semibold ${tunggakanRow < 0 ? 'text-emerald-600' : tunggakanRow > 0 ? 'text-red-600' : 'text-slate-800'}`}>
-                            {tunggakanRow < 0 ? `+ ${(Math.abs(tunggakanRow)).toLocaleString('id-ID')} (Lebih)` : tunggakanRow.toLocaleString('id-ID')}
+                          
+                          <td className={`border-x border-slate-800 py-2 px-2 text-right font-semibold ${displayTunggakanJasa > 0 ? 'text-red-600' : 'text-slate-800'}`}>
+                            {displayTunggakanJasa > 0 ? displayTunggakanJasa.toLocaleString('id-ID') : '-'}
                           </td>
+                          <td className={`border-x border-slate-800 py-2 px-2 text-right font-semibold ${displayTunggakanPokok > 0 ? 'text-red-600' : 'text-slate-800'}`}>
+                            {displayTunggakanPokok > 0 ? displayTunggakanPokok.toLocaleString('id-ID') : '-'}
+                          </td>
+
                           <td className="border-x border-slate-800 py-2 px-2 text-center font-bold">Ke-{idx + 1}</td>
                           <td className="border-x border-slate-800 py-2 px-2 text-right font-extrabold">{(ang.sisaPokok || 0).toLocaleString('id-ID')}</td>
                           <td className="border-x border-slate-800 py-2 px-2 text-center text-[10px] font-sans text-slate-600">✓ {kartuPinjamanModal.namaAnggota}</td>
                           <td className="border-x border-slate-800 py-2 px-1 text-center print:hidden font-sans bg-slate-50">
-                            <button onClick={() => setKuitansiModal({ noKuitansi: `KW-ANG-${ang.id.slice(0, 5).toUpperCase()}`, tanggal: new Date(ang.tglBayar).toLocaleDateString('id-ID'), namaAnggota: kartuPinjamanModal.namaAnggota, noAnggota: kartuPinjamanModal.noAnggota, jenisTransaksi: `PEMBAYARAN ANGSURAN KE-${idx + 1}`, nominal: jumlahSetoran, keterangan: `Bayar Pokok Rp ${(ang.bayarPokok || 0).toLocaleString('id-ID')} + Jasa Rp ${(ang.bayarJasa || 0).toLocaleString('id-ID')}. Sisa Pokok: Rp ${(ang.sisaPokok || 0).toLocaleString('id-ID')}.` })} className="inline-flex justify-center items-center bg-amber-100 hover:bg-amber-200 text-amber-900 p-1.5 rounded"><Receipt className="w-3.5 h-3.5" /></button>
+                            <div className="flex flex-col items-center justify-center gap-1">
+                              <button onClick={() => setKuitansiModal({ noKuitansi: `KW-ANG-${ang.id.slice(0, 5).toUpperCase()}`, tanggal: new Date(ang.tglBayar).toLocaleDateString('id-ID'), namaAnggota: kartuPinjamanModal.namaAnggota, noAnggota: kartuPinjamanModal.noAnggota, jenisTransaksi: `PEMBAYARAN ANGSURAN KE-${idx + 1}`, nominal: jumlahSetoran, keterangan: `Bayar Pokok Rp ${(ang.bayarPokok || 0).toLocaleString('id-ID')} + Jasa Rp ${(ang.bayarJasa || 0).toLocaleString('id-ID')}. Sisa Pokok: Rp ${(ang.sisaPokok || 0).toLocaleString('id-ID')}.` })} className="inline-flex justify-center items-center bg-amber-100 hover:bg-amber-200 text-amber-900 p-1 rounded"><Receipt className="w-3.5 h-3.5" /></button>
+                              {role === 'ADMIN' && (
+                                <>
+                                  <button onClick={() => setEditAngsuranModal({ id: ang.id, pinjamanId: kartuPinjamanModal.id, tgl: new Date(ang.tglBayar).toISOString().slice(0, 10), pokok: ang.bayarPokok, jasa: ang.bayarJasa })} className="inline-flex justify-center items-center bg-blue-100 hover:bg-blue-200 text-blue-800 p-1 rounded" title="Edit Angsuran"><Edit2 className="w-3.5 h-3.5" /></button>
+                                  <form action={hapusRiwayatAngsuran}>
+                                    <input type="hidden" name="angsuranId" value={ang.id} />
+                                    <input type="hidden" name="pinjamanId" value={kartuPinjamanModal.id} />
+                                    <button type="submit" className="inline-flex justify-center items-center bg-red-50 hover:bg-red-200 text-red-600 p-1 rounded transition" onClick={(e) => { if(!confirm(`Yakin ingin menghapus pembayaran angsuran ini permanen? Sisa hutang akan dikalkulasi ulang.`)) e.preventDefault(); }}><Trash2 className="w-3.5 h-3.5" /></button>
+                                  </form>
+                                </>
+                              )}
+                            </div>
                           </td>
-                          {role === 'ADMIN' && (
-                            <td className="border-x border-slate-800 py-2 px-1 text-center print:hidden font-sans bg-slate-50">
-                              <form action={hapusRiwayatAngsuran}>
-                                <input type="hidden" name="angsuranId" value={ang.id} />
-                                <input type="hidden" name="pinjamanId" value={kartuPinjamanModal.id} />
-                                <button type="submit" className="inline-flex justify-center items-center bg-red-50 hover:bg-red-200 text-red-600 p-1.5 rounded transition" onClick={(e) => { if(!confirm(`Yakin ingin membatalkan/menghapus pembayaran angsuran ini secara permanen? Sisa hutang akan dihitung ulang secara otomatis.`)) e.preventDefault(); }}><Trash2 className="w-3.5 h-3.5" /></button>
-                              </form>
-                            </td>
-                          )}
                         </tr>
                       )
                     });
@@ -1725,7 +1806,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                   {Array.from({ length: Math.max(0, 6 - (kartuPinjamanModal.riwayatAngsuran?.length || 0)) }).map((_, emptyIdx) => (
                     <tr key={`empty-${emptyIdx}`} className="border-b border-slate-300 h-7">
                       <td className="border-x border-slate-800 px-2 text-center text-slate-300">{(kartuPinjamanModal.riwayatAngsuran?.length || 0) + emptyIdx + 1}</td>
-                      <td className="border-x border-slate-800"></td><td className="border-x border-slate-800"></td><td className="border-x border-slate-800"></td><td className="border-x border-slate-800"></td><td className="border-x border-slate-800"></td><td className="border-x border-slate-800"></td><td className="border-x border-slate-800"></td><td className="border-x border-slate-800"></td><td className="border-x border-slate-800"></td><td className="border-x border-slate-800 print:hidden"></td>
+                      <td className="border-x border-slate-800"></td><td className="border-x border-slate-800"></td><td className="border-x border-slate-800"></td><td className="border-x border-slate-800"></td><td className="border-x border-slate-800"></td><td className="border-x border-slate-800"></td><td className="border-x border-slate-800"></td><td className="border-x border-slate-800"></td><td className="border-x border-slate-800 print:hidden"></td>
                     </tr>
                   ))}
                 </tbody>
@@ -1735,6 +1816,28 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
               <span>*Sistem Bunga Putus: Apabila sisa pinjaman sudah lunas, jasa bulan berikutnya tidak ditagihkan.</span>
               <button onClick={() => setKartuPinjamanModal(null)} className="bg-slate-800 hover:bg-slate-900 text-white px-4 py-1.5 rounded-lg font-semibold">Tutup Kartu Angsuran</button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL EDIT ANGSURAN (Baru) */}
+      {editAngsuranModal && (
+        <div className="fixed inset-0 bg-black/50 z-[60] flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-sm w-full p-6 border border-slate-300">
+            <h3 className="font-bold text-slate-800 mb-4 flex items-center gap-2"><Edit2 className="w-5 h-5 text-amber-600" /> Edit Riwayat Angsuran</h3>
+            <form action={async (formData) => { 
+              const res = await editAngsuranLengkap(formData);
+              if (res?.success) { alert("Angsuran berhasil diubah! Sisa Pokok dan Status Lunas telah dikalkulasi ulang."); setEditAngsuranModal(null); setKartuPinjamanModal(null); }
+            }} className="space-y-4">
+              <input type="hidden" name="angsuranId" value={editAngsuranModal.id} />
+              <input type="hidden" name="pinjamanId" value={editAngsuranModal.pinjamanId} />
+              <div><label className="block text-xs font-bold text-slate-700 mb-1">Tanggal Bayar</label><input type="date" name="tglBaru" defaultValue={editAngsuranModal.tgl} required className="w-full border rounded-lg px-3 py-2 text-sm font-mono" /></div>
+              <div className="grid grid-cols-2 gap-3">
+                <div><label className="block text-xs font-bold text-slate-700 mb-1">Pokok (Rp)</label><input type="number" name="pokokBaru" defaultValue={editAngsuranModal.pokok} min={0} required className="w-full border rounded-lg px-3 py-2 text-sm" /></div>
+                <div><label className="block text-xs font-bold text-slate-700 mb-1">Jasa (Rp)</label><input type="number" name="jasaBaru" defaultValue={editAngsuranModal.jasa} min={0} required className="w-full border rounded-lg px-3 py-2 text-sm" /></div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2"><button type="button" onClick={() => setEditAngsuranModal(null)} className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2 rounded-lg text-sm font-semibold transition">Batal</button><button type="submit" className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg text-sm font-semibold shadow transition">Simpan</button></div>
+            </form>
           </div>
         </div>
       )}

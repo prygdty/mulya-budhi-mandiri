@@ -398,7 +398,7 @@ export async function hapusRiwayatSimpanan(formData: FormData) {
 
   for (let i = 0; i < semuaMutasi.length; i++) {
     const row = semuaMutasi[i]
-    const match = row.keterangan?.match(/\(Pokok:(\d+)\|Wajib:(\d+)\|Sukarela:(\d+)\|Lain:(\d+)\)/)
+    const match = row.keterangan?.match(/\(Pokok:(\d+)\Vert{}Wajib:(\d+)\Vert{}Sukarela:(\d+)\Vert{}Lain:(\d+)\)/)
     
     let curPokok = 0, curWajib = 0, curSukarela = 0
 
@@ -534,7 +534,7 @@ export async function hapusJasaSatuAnggota(formData: FormData) {
   let totalPokok = 0, totalWajib = 0, totalSukarela = 0;
 
   for (const row of semuaMutasi) {
-    const match = row.keterangan?.match(/\(Pokok:(\d+)\|Wajib:(\d+)\|Sukarela:(\d+)\|Lain:(\d+)\)/);
+    const match = row.keterangan?.match(/\(Pokok:(\d+)\Vert{}Wajib:(\d+)\Vert{}Sukarela:(\d+)\Vert{}Lain:(\d+)\)/);
     let curPokok = 0, curWajib = 0, curSukarela = 0;
 
     if (match) {
