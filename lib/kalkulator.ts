@@ -6,13 +6,15 @@ export const ATURAN_KOPERASI = {
 }
 
 export const OPSI_TENOR_PINJAMAN = [
+  { id: '1-2.5', tenor: 1, bunga: 2.5, label: '1 Bulan - Jasa 2,5% / bln' }, // <-- OPSI BARU DITAMBAHKAN
+  { id: '2-2.5', tenor: 2, bunga: 2.5, label: '2 Bulan - Jasa 2,5% / bln' }, // <-- OPSI BARU DITAMBAHKAN
   { id: '3-2.5', tenor: 3, bunga: 2.5, label: '3 Bulan - Jasa 2,5% / bln' },
   { id: '5-2.5', tenor: 5, bunga: 2.5, label: '5 Bulan - Jasa 2,5% / bln' },
   { id: '8-2.5', tenor: 8, bunga: 2.5, label: '8 Bulan - Jasa 2,5% / bln' },
   { id: '10-2.5', tenor: 10, bunga: 2.5, label: '10 Bulan - Jasa 2,5% / bln' },
   { id: '12-2.5', tenor: 12, bunga: 2.5, label: '12 Bulan - Jasa 2,5% / bln' },
-  { id: '13-2.5', tenor: 13, bunga: 2.5, label: '13 Bulan - Jasa 2,5% / bln' }, // <-- OPSI BARU DITAMBAHKAN
-  { id: '14-2.5', tenor: 14, bunga: 2.5, label: '14 Bulan - Jasa 2,5% / bln' }, // <-- OPSI BARU DITAMBAHKAN
+  { id: '13-2.5', tenor: 13, bunga: 2.5, label: '13 Bulan - Jasa 2,5% / bln' },
+  { id: '14-2.5', tenor: 14, bunga: 2.5, label: '14 Bulan - Jasa 2,5% / bln' },
   { id: '15-2.5', tenor: 15, bunga: 2.5, label: '15 Bulan - Jasa 2,5% / bln' },
   { id: '16-2.5', tenor: 16, bunga: 2.5, label: '16 Bulan - Jasa 2,5% / bln' },
   { id: '18-2.5', tenor: 18, bunga: 2.5, label: '18 Bulan - Jasa 2,5% / bln' },
@@ -20,8 +22,8 @@ export const OPSI_TENOR_PINJAMAN = [
   { id: '22-2.5', tenor: 22, bunga: 2.5, label: '22 Bulan - Jasa 2,5% / bln' }, 
   { id: '24-2.5', tenor: 24, bunga: 2.5, label: '24 Bulan - Jasa 2,5% / bln' },
   { id: '24-2.0', tenor: 24, bunga: 2.0, label: '24 Bulan Khusus - Jasa 2% / bln' },
-  { id: '30-2.5', tenor: 30, bunga: 2.5, label: '30 Bulan - Jasa 2,5% / bln' }, // <-- OPSI BARU DITAMBAHKAN
-  { id: '30-2.0', tenor: 30, bunga: 2.0, label: '30 Bulan Khusus - Jasa 2% / bln' }, // <-- OPSI BARU DITAMBAHKAN
+  { id: '30-2.5', tenor: 30, bunga: 2.5, label: '30 Bulan - Jasa 2,5% / bln' },
+  { id: '30-2.0', tenor: 30, bunga: 2.0, label: '30 Bulan Khusus - Jasa 2% / bln' },
 ]
 
 /**
