@@ -1867,7 +1867,7 @@ export default function DashboardClient({ initialAnggota }: { initialAnggota: an
                                   <form
                                     action={async (formData) => {
                                       setIsPending(true)
-                                      const r = await hapusRiwayatPinjaman(formData)
+                                      const r: any = await hapusRiwayatPinjaman(formData)
                                       if (r?.error) showToast(r.error, 'error')
                                       else showToast('Dihapus!', 'success')
                                       setIsPending(false)
