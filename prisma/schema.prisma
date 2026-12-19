@@ -10,12 +10,12 @@ datasource db {
 
 model Anggota {
   id               String         @id @default(uuid())
-  noAnggota        String         // <-- 1. @unique DIHAPUS DARI SINI
+  noAnggota        String
   namaLengkap      String
   noKtp            String         @unique
   alamat           String
-  resort           String         @default("Resort 1") // <-- Fitur Kelompok Resort
-  statusAnggota    String         @default("Aktif")    // <-- Fitur Keluarkan Nasabah
+  resort           String         @default("Resort 1")
+  statusAnggota    String         @default("Aktif")
   tglBergabung     DateTime       @default(now())
   simpananPokok    Float          @default(10000)
   simpananWajib    Float          @default(5000)
@@ -24,7 +24,10 @@ model Anggota {
   bukuTabungan     BukuTabungan[]
   pinjaman         Pinjaman[]
 
-  @@unique([noAnggota, resort]) // <-- 2. DITAMBAHKAN DI SINI (Kombinasi No Anggota + Resort harus unik)
+  @@unique([noAnggota, resort])
+  @@index([resort])
+  @@index([statusAnggota])
+  @@index([tglBergabung])
 }
 
 model BukuTabungan {
@@ -37,6 +40,9 @@ model BukuTabungan {
   kredit     Float    @default(0)
   saldo      Float    @default(0)
   keterangan String
+
+  @@index([tgl])
+  @@index([anggotaId, tgl])
 }
 
 model Pinjaman {
@@ -52,15 +58,27 @@ model Pinjaman {
   tglPencairan           DateTime             @default(now())
   status                 String               @default("Aktif")
   riwayatAngsuran        PembayaranAngsuran[]
+
+  @@index([status])
+  @@index([tglPencairan])
+  @@index([anggotaId, status])
 }
 
 model PembayaranAngsuran {
-  id           String   @id @default(uuid())
-  pinjamanId   String
-  pinjaman     Pinjaman @relation(fields: [pinjamanId], references: [id], onDelete: Cascade)
-  tglBayar     DateTime @default(now())
-  bayarPokok   Float    @default(0)
-  bayarJasa    Float    @default(0)
-  sisaPokok    Float    @default(0)
-  keterangan   String?
+  id             String    @id @default(uuid())
+  pinjamanId     String
+  pinjaman       Pinjaman  @relation(fields: [pinjamanId], references: [id], onDelete: Cascade)
+  tglBayar       DateTime  @default(now())
+  bayarPokok     Float     @default(0)
+  bayarJasa      Float     @default(0)
+  sisaPokok      Float     @default(0)
+  keterangan     String?
+  sudahTtd       Boolean   @default(false) // <-- Ceklis Tanda Tangan Anggota
+  ttdPada        DateTime?                 // <-- Waktu saat admin ceklis TTD
+  isDanaTalangan Boolean   @default(false) // <-- Penanda Pena Merah (Dana Talangan)
+  talanganLunas  Boolean   @default(false) // <-- Status talangan sudah diganti / belum
+
+  @@index([tglBayar])
+  @@index([pinjamanId, tglBayar])
+  @@index([isDanaTalangan, talanganLunas])
 }
