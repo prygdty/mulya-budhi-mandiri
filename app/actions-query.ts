@@ -1,5 +1,6 @@
 'use server'
 
+import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { cekStatusTenorPinjaman } from '@/lib/statusTenor'
 
@@ -8,11 +9,32 @@ const DEFAULT_RESORTS = [
   'Resort 6', 'Resort 7', 'Resort 8', 'Resort 9', 'Resort 10',
 ]
 
+// Natural sort angka di PostgreSQL: 01, 1, 2, 3, ..., 9, 10, 12, 23, 34
+const ORDER_NO_ANGGOTA_SQL = Prisma.sql`
+  CASE WHEN regexp_replace(a."noAnggota", '[^0-9]', '', 'g') = '' THEN 1 ELSE 0 END ASC,
+  LENGTH(LTRIM(regexp_replace(a."noAnggota", '[^0-9]', '', 'g'), '0')) ASC,
+  LTRIM(regexp_replace(a."noAnggota", '[^0-9]', '', 'g'), '0') ASC,
+  a."noAnggota" ASC,
+  LENGTH(LTRIM(regexp_replace(a."resort", '[^0-9]', '', 'g'), '0')) ASC,
+  LTRIM(regexp_replace(a."resort", '[^0-9]', '', 'g'), '0') ASC,
+  a."id" ASC
+`
+
 function compareNatural(a: string, b: string) {
   return String(a || '').localeCompare(String(b || ''), undefined, {
     numeric: true,
     sensitivity: 'base',
   })
+}
+
+function urutkanSesuaiIds<T extends { id: string }>(rows: T[], ids: string[]): T[] {
+  const map = new Map(rows.map((r) => [r.id, r]))
+  const hasil: T[] = []
+  for (const id of ids) {
+    const item = map.get(id)
+    if (item) hasil.push(item)
+  }
+  return hasil
 }
 
 function getBatasBulanWIB(bulanTahun: string) {
@@ -58,7 +80,6 @@ export async function getInitialDashboardData() {
         simpananSukarela: true,
       },
     }),
-    // groupBy menggantikan findMany seluruh pinjaman aktif -> hanya ~2 baris
     prisma.pinjaman.groupBy({
       by: ['bungaPersen'],
       where: { status: 'Aktif' },
@@ -220,6 +241,7 @@ export async function getAnggotaPaginated({
 }) {
   const safePage = Math.max(1, page)
   const safePerPage = Math.min(Math.max(10, perPage), 100)
+  const offset = (safePage - 1) * safePerPage
   const kw = search.trim()
 
   const where: any = {
@@ -236,45 +258,86 @@ export async function getAnggotaPaginated({
       : {}),
   }
 
-  if (bulan && /^\d{4}-(0[1-9]|1[0-2])$/.test(bulan)) {
-    const { mulai, akhir } = getBatasBulanWIB(bulan)
-    where.tglBergabung = { gte: mulai, lt: akhir }
+  const batasBulan =
+    bulan && /^\d{4}-(0[1-9]|1[0-2])$/.test(bulan)
+      ? getBatasBulanWIB(bulan)
+      : null
+  if (batasBulan) {
+    where.tglBergabung = { gte: batasBulan.mulai, lt: batasBulan.akhir }
   }
 
-  const orderBy =
-    sort === 'terbaru'
-      ? [{ tglBergabung: 'desc' as const }, { noAnggota: 'desc' as const }]
-      : [{ noAnggota: 'asc' as const }]
+  const anggotaSelect = {
+    id: true,
+    noAnggota: true,
+    namaLengkap: true,
+    noKtp: true,
+    alamat: true,
+    resort: true,
+    statusAnggota: true,
+    simpananPokok: true,
+    simpananWajib: true,
+    simpananSukarela: true,
+    tglBergabung: true,
+    pinjaman: {
+      select: {
+        status: true,
+        sisaPinjaman: true,
+        jasaTerbayar: true,
+        jumlahPinjaman: true,
+        bungaPersen: true,
+      },
+    },
+  } satisfies Prisma.AnggotaSelect
+
+  const fetchRows = async () => {
+    if (sort === 'terbaru') {
+      return prisma.anggota.findMany({
+        where,
+        skip: offset,
+        take: safePerPage,
+        orderBy: [{ tglBergabung: 'desc' }, { noAnggota: 'desc' }],
+        select: anggotaSelect,
+      })
+    }
+
+    const conds: Prisma.Sql[] = [
+      status === 'Keluar'
+        ? Prisma.sql`a."statusAnggota" = 'Keluar'`
+        : Prisma.sql`a."statusAnggota" <> 'Keluar'`,
+    ]
+    if (resort) conds.push(Prisma.sql`a."resort" = ${resort}`)
+    if (kw) {
+      const like = `%${kw}%`
+      conds.push(
+        Prisma.sql`(a."namaLengkap" ILIKE ${like} OR a."noAnggota" ILIKE ${like} OR a."noKtp" ILIKE ${like})`
+      )
+    }
+    if (batasBulan) {
+      conds.push(
+        Prisma.sql`a."tglBergabung" >= ${batasBulan.mulai} AND a."tglBergabung" < ${batasBulan.akhir}`
+      )
+    }
+
+    const whereSql = Prisma.sql`WHERE ${Prisma.join(conds, ' AND ')}`
+    const idRows = await prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT a."id"
+      FROM "Anggota" a
+      ${whereSql}
+      ORDER BY ${ORDER_NO_ANGGOTA_SQL}
+      LIMIT ${safePerPage} OFFSET ${offset}
+    `
+    const ids = idRows.map((r) => r.id)
+    if (ids.length === 0) return []
+
+    const fetched = await prisma.anggota.findMany({
+      where: { id: { in: ids } },
+      select: anggotaSelect,
+    })
+    return urutkanSesuaiIds(fetched, ids)
+  }
 
   const [rows, total] = await Promise.all([
-    prisma.anggota.findMany({
-      where,
-      skip: (safePage - 1) * safePerPage,
-      take: safePerPage,
-      orderBy,
-      select: {
-        id: true,
-        noAnggota: true,
-        namaLengkap: true,
-        noKtp: true,
-        alamat: true,
-        resort: true,
-        statusAnggota: true,
-        simpananPokok: true,
-        simpananWajib: true,
-        simpananSukarela: true,
-        tglBergabung: true,
-        pinjaman: {
-          select: {
-            status: true,
-            sisaPinjaman: true,
-            jasaTerbayar: true,
-            jumlahPinjaman: true,
-            bungaPersen: true,
-          },
-        },
-      },
-    }),
+    fetchRows(),
     prisma.anggota.count({ where }),
   ])
 
@@ -290,7 +353,7 @@ export async function getAnggotaPaginated({
 }
 
 // ======================================================
-// 3. TAB PINJAMAN: HUTANG (GROUPBY CEPAT + PENANDA BULANAN)
+// 3. TAB PINJAMAN: HUTANG (NATURAL SORT + GROUPBY CEPAT)
 // ======================================================
 export async function getPinjamanPaginated({
   page = 1,
@@ -311,6 +374,7 @@ export async function getPinjamanPaginated({
 }) {
   const safePage = Math.max(1, page)
   const safePerPage = Math.min(Math.max(10, perPage), 100)
+  const offset = (safePage - 1) * safePerPage
   const kw = search.trim()
 
   const {
@@ -335,53 +399,95 @@ export async function getPinjamanPaginated({
     },
   }
 
-  if (bulan && /^\d{4}-(0[1-9]|1[0-2])$/.test(bulan)) {
-    const { mulai, akhir } = getBatasBulanWIB(bulan)
-    where.tglPencairan = { gte: mulai, lt: akhir }
+  const batasBulan =
+    bulan && /^\d{4}-(0[1-9]|1[0-2])$/.test(bulan)
+      ? getBatasBulanWIB(bulan)
+      : null
+  if (batasBulan) {
+    where.tglPencairan = { gte: batasBulan.mulai, lt: batasBulan.akhir }
   }
 
-  const orderBy =
-    sort === 'terbaru'
-      ? [{ tglPencairan: 'desc' as const }]
-      : sort === 'terlama'
-      ? [{ tglPencairan: 'asc' as const }]
-      : [{ anggota: { noAnggota: 'asc' as const } }]
+  const pinjamanSelect = {
+    id: true,
+    tglPencairan: true,
+    jumlahPinjaman: true,
+    tenorBulan: true,
+    bungaPersen: true,
+    sisaPinjaman: true,
+    jasaTerbayar: true,
+    status: true,
+    anggota: {
+      select: {
+        noAnggota: true,
+        namaLengkap: true,
+        alamat: true,
+        resort: true,
+      },
+    },
+    riwayatAngsuran: {
+      where: {
+        sudahTtd: true,
+        ttdPada: { gte: mulaiBulanIni, lt: akhirBulanIni },
+      },
+      select: { id: true },
+      take: 1,
+    },
+  } satisfies Prisma.PinjamanSelect
+
+  const fetchRows = async () => {
+    if (sort !== 'noAnggota') {
+      return prisma.pinjaman.findMany({
+        where,
+        skip: offset,
+        take: safePerPage,
+        orderBy: [{ tglPencairan: sort === 'terlama' ? 'asc' : 'desc' }],
+        select: pinjamanSelect,
+      })
+    }
+
+    const conds: Prisma.Sql[] = []
+    if (filterStatus !== 'SEMUA') {
+      conds.push(Prisma.sql`p."status" = ${filterStatus}`)
+    }
+    if (resort) conds.push(Prisma.sql`a."resort" = ${resort}`)
+    if (kw) {
+      const like = `%${kw}%`
+      conds.push(
+        Prisma.sql`(a."namaLengkap" ILIKE ${like} OR a."noAnggota" ILIKE ${like} OR a."resort" ILIKE ${like})`
+      )
+    }
+    if (batasBulan) {
+      conds.push(
+        Prisma.sql`p."tglPencairan" >= ${batasBulan.mulai} AND p."tglPencairan" < ${batasBulan.akhir}`
+      )
+    }
+
+    const whereSql =
+      conds.length > 0
+        ? Prisma.sql`WHERE ${Prisma.join(conds, ' AND ')}`
+        : Prisma.empty
+
+    const idRows = await prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT p."id"
+      FROM "Pinjaman" p
+      JOIN "Anggota" a ON a."id" = p."anggotaId"
+      ${whereSql}
+      ORDER BY ${ORDER_NO_ANGGOTA_SQL}, p."tglPencairan" DESC
+      LIMIT ${safePerPage} OFFSET ${offset}
+    `
+    const ids = idRows.map((r) => r.id)
+    if (ids.length === 0) return []
+
+    const fetched = await prisma.pinjaman.findMany({
+      where: { id: { in: ids } },
+      select: pinjamanSelect,
+    })
+    return urutkanSesuaiIds(fetched, ids)
+  }
 
   const [rows, total, groupedSummary] = await Promise.all([
-    prisma.pinjaman.findMany({
-      where,
-      skip: (safePage - 1) * safePerPage,
-      take: safePerPage,
-      orderBy,
-      select: {
-        id: true,
-        tglPencairan: true,
-        jumlahPinjaman: true,
-        tenorBulan: true,
-        bungaPersen: true,
-        sisaPinjaman: true,
-        jasaTerbayar: true,
-        status: true,
-        anggota: {
-          select: {
-            noAnggota: true,
-            namaLengkap: true,
-            alamat: true,
-            resort: true,
-          },
-        },
-        riwayatAngsuran: {
-          where: {
-            sudahTtd: true,
-            ttdPada: { gte: mulaiBulanIni, lt: akhirBulanIni },
-          },
-          select: { id: true },
-          take: 1,
-        },
-      },
-    }),
+    fetchRows(),
     prisma.pinjaman.count({ where }),
-    // Pengganti findMany semua baris -> jauh lebih cepat & hemat egress
     prisma.pinjaman.groupBy({
       by: ['bungaPersen', 'tenorBulan', 'status'],
       where,
@@ -452,6 +558,7 @@ export async function getRiwayatAngsuranPaginated({
 }) {
   const safePage = Math.max(1, page)
   const safePerPage = Math.min(Math.max(10, perPage), 100)
+  const offset = (safePage - 1) * safePerPage
   const kw = search.trim()
 
   const where: any = {
@@ -470,41 +577,82 @@ export async function getRiwayatAngsuranPaginated({
     },
   }
 
-  if (bulan && /^\d{4}-(0[1-9]|1[0-2])$/.test(bulan)) {
-    const { mulai, akhir } = getBatasBulanWIB(bulan)
-    where.tglBayar = { gte: mulai, lt: akhir }
+  const batasBulan =
+    bulan && /^\d{4}-(0[1-9]|1[0-2])$/.test(bulan)
+      ? getBatasBulanWIB(bulan)
+      : null
+  if (batasBulan) {
+    where.tglBayar = { gte: batasBulan.mulai, lt: batasBulan.akhir }
   }
 
-  const orderBy =
-    sort === 'terbaru'
-      ? [{ tglBayar: 'desc' as const }]
-      : sort === 'terlama'
-      ? [{ tglBayar: 'asc' as const }]
-      : [{ pinjaman: { anggota: { noAnggota: 'asc' as const } } }]
-
-  const [rows, total] = await Promise.all([
-    prisma.pembayaranAngsuran.findMany({
-      where,
-      skip: (safePage - 1) * safePerPage,
-      take: safePerPage,
-      orderBy,
+  const angsuranSelect = {
+    id: true,
+    tglBayar: true,
+    bayarPokok: true,
+    bayarJasa: true,
+    sisaPokok: true,
+    isDanaTalangan: true,
+    talanganLunas: true,
+    pinjaman: {
       select: {
-        id: true,
-        tglBayar: true,
-        bayarPokok: true,
-        bayarJasa: true,
-        sisaPokok: true,
-        isDanaTalangan: true,
-        talanganLunas: true,
-        pinjaman: {
-          select: {
-            anggota: {
-              select: { noAnggota: true, namaLengkap: true, resort: true },
-            },
-          },
+        anggota: {
+          select: { noAnggota: true, namaLengkap: true, resort: true },
         },
       },
-    }),
+    },
+  } satisfies Prisma.PembayaranAngsuranSelect
+
+  const fetchRows = async () => {
+    if (sort !== 'noAnggota') {
+      return prisma.pembayaranAngsuran.findMany({
+        where,
+        skip: offset,
+        take: safePerPage,
+        orderBy: [{ tglBayar: sort === 'terlama' ? 'asc' : 'desc' }],
+        select: angsuranSelect,
+      })
+    }
+
+    const conds: Prisma.Sql[] = []
+    if (resort) conds.push(Prisma.sql`a."resort" = ${resort}`)
+    if (kw) {
+      const like = `%${kw}%`
+      conds.push(
+        Prisma.sql`(a."namaLengkap" ILIKE ${like} OR a."noAnggota" ILIKE ${like})`
+      )
+    }
+    if (batasBulan) {
+      conds.push(
+        Prisma.sql`pa."tglBayar" >= ${batasBulan.mulai} AND pa."tglBayar" < ${batasBulan.akhir}`
+      )
+    }
+
+    const whereSql =
+      conds.length > 0
+        ? Prisma.sql`WHERE ${Prisma.join(conds, ' AND ')}`
+        : Prisma.empty
+
+    const idRows = await prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT pa."id"
+      FROM "PembayaranAngsuran" pa
+      JOIN "Pinjaman" p ON p."id" = pa."pinjamanId"
+      JOIN "Anggota" a ON a."id" = p."anggotaId"
+      ${whereSql}
+      ORDER BY ${ORDER_NO_ANGGOTA_SQL}, pa."tglBayar" DESC
+      LIMIT ${safePerPage} OFFSET ${offset}
+    `
+    const ids = idRows.map((r) => r.id)
+    if (ids.length === 0) return []
+
+    const fetched = await prisma.pembayaranAngsuran.findMany({
+      where: { id: { in: ids } },
+      select: angsuranSelect,
+    })
+    return urutkanSesuaiIds(fetched, ids)
+  }
+
+  const [rows, total] = await Promise.all([
+    fetchRows(),
     prisma.pembayaranAngsuran.count({ where }),
   ])
 
@@ -584,7 +732,7 @@ export async function toggleTalanganLunas(
 }
 
 // ======================================================
-// 4. DROPDOWN PENCARIAN RINGAN (MAX 60 BARIS)
+// 4. DROPDOWN PENCARIAN RINGAN (URUT ANGKA 01, 1, 2, 3..10)
 // ======================================================
 export async function cariAnggotaDropdown(
   resort = '',
@@ -592,21 +740,35 @@ export async function cariAnggotaDropdown(
   hanyaAktif = true
 ) {
   const kw = search.trim()
-  return prisma.anggota.findMany({
-    where: {
-      ...(hanyaAktif ? { statusAnggota: { not: 'Keluar' } } : {}),
-      ...(resort ? { resort } : {}),
-      ...(kw
-        ? {
-            OR: [
-              { namaLengkap: { contains: kw, mode: 'insensitive' } },
-              { noAnggota: { contains: kw, mode: 'insensitive' } },
-            ],
-          }
-        : {}),
-    },
-    take: 60,
-    orderBy: { noAnggota: 'asc' },
+  const limit = resort ? 150 : 80
+  const conds: Prisma.Sql[] = []
+
+  if (hanyaAktif) conds.push(Prisma.sql`a."statusAnggota" <> 'Keluar'`)
+  if (resort) conds.push(Prisma.sql`a."resort" = ${resort}`)
+  if (kw) {
+    const like = `%${kw}%`
+    conds.push(
+      Prisma.sql`(a."namaLengkap" ILIKE ${like} OR a."noAnggota" ILIKE ${like})`
+    )
+  }
+
+  const whereSql =
+    conds.length > 0
+      ? Prisma.sql`WHERE ${Prisma.join(conds, ' AND ')}`
+      : Prisma.empty
+
+  const idRows = await prisma.$queryRaw<Array<{ id: string }>>`
+    SELECT a."id"
+    FROM "Anggota" a
+    ${whereSql}
+    ORDER BY ${ORDER_NO_ANGGOTA_SQL}
+    LIMIT ${limit}
+  `
+  const ids = idRows.map((r) => r.id)
+  if (ids.length === 0) return []
+
+  const fetched = await prisma.anggota.findMany({
+    where: { id: { in: ids } },
     select: {
       id: true,
       noAnggota: true,
@@ -617,27 +779,38 @@ export async function cariAnggotaDropdown(
       simpananSukarela: true,
     },
   })
+
+  return urutkanSesuaiIds(fetched, ids)
 }
 
 export async function cariPinjamanAktifDropdown(resort = '', search = '') {
   const kw = search.trim()
-  const rows = await prisma.pinjaman.findMany({
-    where: {
-      status: 'Aktif',
-      anggota: {
-        ...(resort ? { resort } : {}),
-        ...(kw
-          ? {
-              OR: [
-                { namaLengkap: { contains: kw, mode: 'insensitive' } },
-                { noAnggota: { contains: kw, mode: 'insensitive' } },
-              ],
-            }
-          : {}),
-      },
-    },
-    take: 60,
-    orderBy: { anggota: { noAnggota: 'asc' } },
+  const limit = resort ? 150 : 80
+  const conds: Prisma.Sql[] = [Prisma.sql`p."status" = 'Aktif'`]
+
+  if (resort) conds.push(Prisma.sql`a."resort" = ${resort}`)
+  if (kw) {
+    const like = `%${kw}%`
+    conds.push(
+      Prisma.sql`(a."namaLengkap" ILIKE ${like} OR a."noAnggota" ILIKE ${like})`
+    )
+  }
+
+  const whereSql = Prisma.sql`WHERE ${Prisma.join(conds, ' AND ')}`
+
+  const idRows = await prisma.$queryRaw<Array<{ id: string }>>`
+    SELECT p."id"
+    FROM "Pinjaman" p
+    JOIN "Anggota" a ON a."id" = p."anggotaId"
+    ${whereSql}
+    ORDER BY ${ORDER_NO_ANGGOTA_SQL}, p."tglPencairan" DESC
+    LIMIT ${limit}
+  `
+  const ids = idRows.map((r) => r.id)
+  if (ids.length === 0) return []
+
+  const fetched = await prisma.pinjaman.findMany({
+    where: { id: { in: ids } },
     select: {
       id: true,
       jumlahPinjaman: true,
@@ -650,7 +823,7 @@ export async function cariPinjamanAktifDropdown(resort = '', search = '') {
     },
   })
 
-  return rows.map((p) => ({
+  return urutkanSesuaiIds(fetched, ids).map((p) => ({
     id: p.id,
     jumlahPinjaman: p.jumlahPinjaman,
     tenorBulan: p.tenorBulan,
@@ -741,6 +914,7 @@ export async function getTabelJasa05Paginated({
 }) {
   const safePage = Math.max(1, page)
   const safePerPage = Math.min(Math.max(10, perPage), 50)
+  const offset = (safePage - 1) * safePerPage
   const kw = search.trim()
 
   const where: any = {
@@ -762,40 +936,69 @@ export async function getTabelJasa05Paginated({
     mutasiWhere.tgl = { gte: mulai, lt: akhir }
   }
 
-  const orderBy =
-    sort === 'terbaru'
-      ? [{ tglBergabung: 'desc' as const }]
-      : [{ noAnggota: 'asc' as const }]
-
-  const [rows, total] = await Promise.all([
-    prisma.anggota.findMany({
-      where,
-      skip: (safePage - 1) * safePerPage,
-      take: safePerPage,
-      orderBy,
+  const jasaSelect = {
+    id: true,
+    noAnggota: true,
+    namaLengkap: true,
+    alamat: true,
+    resort: true,
+    simpananPokok: true,
+    simpananWajib: true,
+    simpananSukarela: true,
+    bukuTabungan: {
+      where: mutasiWhere,
+      orderBy: { tgl: 'asc' as const },
       select: {
         id: true,
-        noAnggota: true,
-        namaLengkap: true,
-        alamat: true,
-        resort: true,
-        simpananPokok: true,
-        simpananWajib: true,
-        simpananSukarela: true,
-        bukuTabungan: {
-          where: mutasiWhere,
-          orderBy: { tgl: 'asc' },
-          select: {
-            id: true,
-            tgl: true,
-            sandi: true,
-            keterangan: true,
-            debet: true,
-            kredit: true,
-          },
-        },
+        tgl: true,
+        sandi: true,
+        keterangan: true,
+        debet: true,
+        kredit: true,
       },
-    }),
+    },
+  } satisfies Prisma.AnggotaSelect
+
+  const fetchRows = async () => {
+    if (sort === 'terbaru') {
+      return prisma.anggota.findMany({
+        where,
+        skip: offset,
+        take: safePerPage,
+        orderBy: [{ tglBergabung: 'desc' }],
+        select: jasaSelect,
+      })
+    }
+
+    const conds: Prisma.Sql[] = [Prisma.sql`a."statusAnggota" <> 'Keluar'`]
+    if (resort) conds.push(Prisma.sql`a."resort" = ${resort}`)
+    if (kw) {
+      const like = `%${kw}%`
+      conds.push(
+        Prisma.sql`(a."namaLengkap" ILIKE ${like} OR a."noAnggota" ILIKE ${like})`
+      )
+    }
+
+    const whereSql = Prisma.sql`WHERE ${Prisma.join(conds, ' AND ')}`
+    const idRows = await prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT a."id"
+      FROM "Anggota" a
+      ${whereSql}
+      ORDER BY ${ORDER_NO_ANGGOTA_SQL}
+      LIMIT ${safePerPage} OFFSET ${offset}
+    `
+    const ids = idRows.map((r) => r.id)
+    if (ids.length === 0) return []
+
+    const fetched = await prisma.anggota.findMany({
+      where: { id: { in: ids } },
+      select: jasaSelect,
+    })
+    return urutkanSesuaiIds(fetched, ids)
+  }
+
+  const [rows, total] = await Promise.all([
+    fetchRows(),
     prisma.anggota.count({ where }),
   ])
 
