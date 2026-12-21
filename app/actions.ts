@@ -578,7 +578,7 @@ export async function editMutasiTabungan(formData: FormData) {
 }
 
 // ======================================================
-// 3. PINJAMAN & ANGSURAN (CEPAT + PENA MERAH KHUSUS JASA)
+// 3. PINJAMAN & ANGSURAN (CEPAT + PENA MERAH + JASA LUNAS)
 // ======================================================
 export async function ajukanPinjaman(formData: FormData) {
   try {
@@ -644,7 +644,11 @@ export async function bayarAngsuran(formData: FormData) {
     where: { id: pinjamanId },
     select: {
       id: true,
+      jumlahPinjaman: true,
+      tenorBulan: true,
+      bungaPersen: true,
       sisaPinjaman: true,
+      jasaTerbayar: true,
       anggota: {
         select: {
           id: true,
@@ -660,6 +664,14 @@ export async function bayarAngsuran(formData: FormData) {
   const sisaPokokBaru = Math.max(0, pinjaman.sisaPinjaman - bayarPokok)
   const statusBaru = sisaPokokBaru === 0 ? 'Lunas' : 'Aktif'
   const totalDibayarKaliIni = bayarPokok + bayarJasa
+
+  const targetTotalJasa =
+    Math.round(pinjaman.jumlahPinjaman * (pinjaman.bungaPersen / 100)) *
+    pinjaman.tenorBulan
+  const jasaTerbayarBaru = pinjaman.jasaTerbayar + bayarJasa
+  const jasaSudahLunas =
+    statusBaru === 'Lunas' ||
+    (targetTotalJasa > 0 && jasaTerbayarBaru >= targetTotalJasa)
 
   const agt = pinjaman.anggota
   const saldoTabunganTetap =
@@ -713,7 +725,7 @@ export async function bayarAngsuran(formData: FormData) {
     await sinkronStatusPinjamanAnggota(agt.id)
   }
 
-  return { success: true }
+  return { success: true, jasaSudahLunas, statusBaru }
 }
 
 export async function hapusRiwayatPinjaman(formData: FormData) {

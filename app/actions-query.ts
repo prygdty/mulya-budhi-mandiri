@@ -817,6 +817,7 @@ export async function cariPinjamanAktifDropdown(resort = '', search = '') {
       tenorBulan: true,
       bungaPersen: true,
       sisaPinjaman: true,
+      jasaTerbayar: true,
       anggota: {
         select: { noAnggota: true, namaLengkap: true, resort: true },
       },
@@ -829,6 +830,7 @@ export async function cariPinjamanAktifDropdown(resort = '', search = '') {
     tenorBulan: p.tenorBulan,
     bungaPersen: p.bungaPersen,
     sisaPinjaman: p.sisaPinjaman,
+    jasaTerbayar: p.jasaTerbayar,
     noAnggota: p.anggota.noAnggota,
     namaAnggota: p.anggota.namaLengkap,
     resortAnggota: p.anggota.resort,
@@ -1277,6 +1279,7 @@ export async function getBukuTalanganPaginated({
             tenorBulan: true,
             bungaPersen: true,
             sisaPinjaman: true,
+            jasaTerbayar: true,
             status: true,
             tglPencairan: true,
             anggota: {
@@ -1325,6 +1328,7 @@ export async function getBukuTalanganPaginated({
         tenorBulan: r.pinjaman.tenorBulan,
         bungaPersen: r.pinjaman.bungaPersen,
         sisaPinjaman: r.pinjaman.sisaPinjaman,
+        jasaTerbayar: r.pinjaman.jasaTerbayar,
         status: r.pinjaman.status,
         namaAnggota: r.pinjaman.anggota.namaLengkap,
         noAnggota: r.pinjaman.anggota.noAnggota,
