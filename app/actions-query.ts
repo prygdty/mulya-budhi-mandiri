@@ -68,6 +68,7 @@ export async function getInitialDashboardData() {
     totalAnggotaAktifCount,
     aggSimpanan,
     groupedPinjamanAktif,
+    jumlahPinjamanLunas,
     aggJasaMasuk,
     resortRows,
   ] = await Promise.all([
@@ -86,6 +87,7 @@ export async function getInitialDashboardData() {
       _count: { id: true },
       _sum: { sisaPinjaman: true, jumlahPinjaman: true },
     }),
+    prisma.pinjaman.count({ where: { status: 'Lunas' } }),
     prisma.pinjaman.aggregate({
       _sum: { jasaTerbayar: true },
     }),
@@ -127,6 +129,7 @@ export async function getInitialDashboardData() {
       totalSeluruhSimpanan:
         totalSimpananPokok + totalSimpananWajib + totalSimpananSukarela,
       jumlahPinjamanAktif,
+      jumlahPinjamanLunas,
       totalSisaPokokPiutangGlobal,
       totalJasaBerjalanBulanIniGlobal,
       totalJasaSudahMasukGlobal: Number(aggJasaMasuk._sum.jasaTerbayar ?? 0),
@@ -353,7 +356,7 @@ export async function getAnggotaPaginated({
 }
 
 // ======================================================
-// 3. TAB PINJAMAN: HUTANG (NATURAL SORT + GROUPBY CEPAT)
+// 3. TAB PINJAMAN & ARSIP: FILTER TENOR (MACET/KELUAR/DALAM) + SORTING
 // ======================================================
 export async function getPinjamanPaginated({
   page = 1,
@@ -362,15 +365,17 @@ export async function getPinjamanPaginated({
   bulan = '',
   search = '',
   sort = 'terbaru',
-  filterStatus = 'SEMUA',
+  filterStatus = 'Aktif',
+  filterTenor = 'SEMUA',
 }: {
   page?: number
   perPage?: number
   resort?: string
   bulan?: string
   search?: string
-  sort?: 'terbaru' | 'terlama' | 'noAnggota'
+  sort?: 'terbaru' | 'terlama' | 'noAnggota' | 'tenorMacet' | 'tenorHijau'
   filterStatus?: 'SEMUA' | 'Aktif' | 'Lunas'
+  filterTenor?: 'SEMUA' | 'HIJAU' | 'KUNING' | 'MERAH'
 }) {
   const safePage = Math.max(1, page)
   const safePerPage = Math.min(Math.max(10, perPage), 100)
@@ -383,29 +388,85 @@ export async function getPinjamanPaginated({
     akhir: akhirBulanIni,
   } = getBatasBulanWIB('')
 
-  const where: any = {
-    ...(filterStatus !== 'SEMUA' ? { status: filterStatus } : {}),
-    anggota: {
-      ...(resort ? { resort } : {}),
-      ...(kw
-        ? {
-            OR: [
-              { namaLengkap: { contains: kw, mode: 'insensitive' } },
-              { noAnggota: { contains: kw, mode: 'insensitive' } },
-              { resort: { contains: kw, mode: 'insensitive' } },
-            ],
-          }
-        : {}),
-    },
-  }
-
   const batasBulan =
     bulan && /^\d{4}-(0[1-9]|1[0-2])$/.test(bulan)
       ? getBatasBulanWIB(bulan)
       : null
-  if (batasBulan) {
-    where.tglPencairan = { gte: batasBulan.mulai, lt: batasBulan.akhir }
+
+  // Perhitungan tanggal jatuh tempo & batas macet (+12 bln) sesuai lib/statusTenor.ts
+  const TGL_JT_SQL = Prisma.sql`((p."tglPencairan" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Jakarta')::date + make_interval(months => GREATEST(0, p."tenorBulan")))::date`
+  const TGL_MERAH_SQL = Prisma.sql`((p."tglPencairan" AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Jakarta')::date + make_interval(months => GREATEST(0, p."tenorBulan") + 12))::date`
+  const HARI_INI_SQL = Prisma.sql`(NOW() AT TIME ZONE 'Asia/Jakarta')::date`
+
+  const baseConds: Prisma.Sql[] = []
+  if (resort) baseConds.push(Prisma.sql`a."resort" = ${resort}`)
+  if (kw) {
+    const like = `%${kw}%`
+    baseConds.push(
+      Prisma.sql`(a."namaLengkap" ILIKE ${like} OR a."noAnggota" ILIKE ${like} OR a."resort" ILIKE ${like})`
+    )
   }
+  if (batasBulan) {
+    baseConds.push(
+      Prisma.sql`p."tglPencairan" >= ${batasBulan.mulai} AND p."tglPencairan" < ${batasBulan.akhir}`
+    )
+  }
+
+  const conds: Prisma.Sql[] = [...baseConds]
+  if (filterTenor !== 'SEMUA') {
+    conds.push(Prisma.sql`p."status" = 'Aktif' AND p."sisaPinjaman" > 0`)
+    if (filterTenor === 'HIJAU') {
+      conds.push(Prisma.sql`${TGL_JT_SQL} >= ${HARI_INI_SQL}`)
+    } else if (filterTenor === 'KUNING') {
+      conds.push(
+        Prisma.sql`${TGL_JT_SQL} < ${HARI_INI_SQL} AND ${TGL_MERAH_SQL} >= ${HARI_INI_SQL}`
+      )
+    } else if (filterTenor === 'MERAH') {
+      conds.push(Prisma.sql`${TGL_MERAH_SQL} < ${HARI_INI_SQL}`)
+    }
+  } else if (filterStatus !== 'SEMUA') {
+    conds.push(Prisma.sql`p."status" = ${filterStatus}`)
+  }
+
+  const whereSql =
+    conds.length > 0
+      ? Prisma.sql`WHERE ${Prisma.join(conds, ' AND ')}`
+      : Prisma.empty
+
+  const aktifConds: Prisma.Sql[] = [
+    Prisma.sql`p."status" = 'Aktif' AND p."sisaPinjaman" > 0`,
+    ...baseConds,
+  ]
+  const whereAktifSql = Prisma.sql`WHERE ${Prisma.join(aktifConds, ' AND ')}`
+
+  const orderBySql =
+    sort === 'terbaru'
+      ? Prisma.sql`p."tglPencairan" DESC, p."id" DESC`
+      : sort === 'terlama'
+      ? Prisma.sql`p."tglPencairan" ASC, p."id" ASC`
+      : sort === 'tenorMacet'
+      ? Prisma.sql`
+          CASE
+            WHEN p."status" = 'Lunas' OR p."sisaPinjaman" <= 0 THEN 4
+            WHEN ${TGL_MERAH_SQL} < ${HARI_INI_SQL} THEN 1
+            WHEN ${TGL_JT_SQL} < ${HARI_INI_SQL} THEN 2
+            ELSE 3
+          END ASC,
+          ${TGL_JT_SQL} ASC,
+          ${ORDER_NO_ANGGOTA_SQL}
+        `
+      : sort === 'tenorHijau'
+      ? Prisma.sql`
+          CASE
+            WHEN p."status" = 'Lunas' OR p."sisaPinjaman" <= 0 THEN 4
+            WHEN ${TGL_JT_SQL} >= ${HARI_INI_SQL} THEN 1
+            WHEN ${TGL_MERAH_SQL} >= ${HARI_INI_SQL} THEN 2
+            ELSE 3
+          END ASC,
+          ${TGL_JT_SQL} ASC,
+          ${ORDER_NO_ANGGOTA_SQL}
+        `
+      : Prisma.sql`${ORDER_NO_ANGGOTA_SQL}, p."tglPencairan" DESC`
 
   const pinjamanSelect = {
     id: true,
@@ -434,88 +495,77 @@ export async function getPinjamanPaginated({
     },
   } satisfies Prisma.PinjamanSelect
 
-  const fetchRows = async () => {
-    if (sort !== 'noAnggota') {
-      return prisma.pinjaman.findMany({
-        where,
-        skip: offset,
-        take: safePerPage,
-        orderBy: [{ tglPencairan: sort === 'terlama' ? 'asc' : 'desc' }],
-        select: pinjamanSelect,
-      })
-    }
-
-    const conds: Prisma.Sql[] = []
-    if (filterStatus !== 'SEMUA') {
-      conds.push(Prisma.sql`p."status" = ${filterStatus}`)
-    }
-    if (resort) conds.push(Prisma.sql`a."resort" = ${resort}`)
-    if (kw) {
-      const like = `%${kw}%`
-      conds.push(
-        Prisma.sql`(a."namaLengkap" ILIKE ${like} OR a."noAnggota" ILIKE ${like} OR a."resort" ILIKE ${like})`
-      )
-    }
-    if (batasBulan) {
-      conds.push(
-        Prisma.sql`p."tglPencairan" >= ${batasBulan.mulai} AND p."tglPencairan" < ${batasBulan.akhir}`
-      )
-    }
-
-    const whereSql =
-      conds.length > 0
-        ? Prisma.sql`WHERE ${Prisma.join(conds, ' AND ')}`
-        : Prisma.empty
-
-    const idRows = await prisma.$queryRaw<Array<{ id: string }>>`
+  const [idRows, summaryRows, tenorCountRows] = await Promise.all([
+    prisma.$queryRaw<Array<{ id: string }>>`
       SELECT p."id"
       FROM "Pinjaman" p
       JOIN "Anggota" a ON a."id" = p."anggotaId"
       ${whereSql}
-      ORDER BY ${ORDER_NO_ANGGOTA_SQL}, p."tglPencairan" DESC
+      ORDER BY ${orderBySql}
       LIMIT ${safePerPage} OFFSET ${offset}
-    `
-    const ids = idRows.map((r) => r.id)
-    if (ids.length === 0) return []
-
-    const fetched = await prisma.pinjaman.findMany({
-      where: { id: { in: ids } },
-      select: pinjamanSelect,
-    })
-    return urutkanSesuaiIds(fetched, ids)
-  }
-
-  const [rows, total, groupedSummary] = await Promise.all([
-    fetchRows(),
-    prisma.pinjaman.count({ where }),
-    prisma.pinjaman.groupBy({
-      by: ['bungaPersen', 'tenorBulan', 'status'],
-      where,
-      _count: { id: true },
-      _sum: { jumlahPinjaman: true, sisaPinjaman: true },
-    }),
+    `,
+    prisma.$queryRaw<
+      Array<{
+        total: number
+        aktifCount: number
+        pokokAwal: number
+        jasaBulanan: number
+        totalJasaEstimasi: number
+        sisaPokok: number
+        jasaTerbayar: number
+      }>
+    >`
+      SELECT
+        COUNT(*)::int AS total,
+        COUNT(*) FILTER (WHERE p."status" = 'Aktif')::int AS "aktifCount",
+        COALESCE(SUM(p."jumlahPinjaman"), 0)::double precision AS "pokokAwal",
+        COALESCE(SUM(ROUND((p."jumlahPinjaman" * (p."bungaPersen" / 100.0))::numeric)), 0)::double precision AS "jasaBulanan",
+        COALESCE(SUM(ROUND((p."jumlahPinjaman" * (p."bungaPersen" / 100.0))::numeric) * p."tenorBulan"), 0)::double precision AS "totalJasaEstimasi",
+        COALESCE(SUM(p."sisaPinjaman"), 0)::double precision AS "sisaPokok",
+        COALESCE(SUM(p."jasaTerbayar"), 0)::double precision AS "jasaTerbayar"
+      FROM "Pinjaman" p
+      JOIN "Anggota" a ON a."id" = p."anggotaId"
+      ${whereSql}
+    `,
+    filterStatus === 'Lunas'
+      ? Promise.resolve([])
+      : prisma.$queryRaw<
+          Array<{
+            aktif: number
+            hijau: number
+            kuning: number
+            merah: number
+            sisaHijau: number
+            sisaKuning: number
+            sisaMerah: number
+          }>
+        >`
+          SELECT
+            COUNT(*)::int AS aktif,
+            COUNT(*) FILTER (WHERE ${TGL_JT_SQL} >= ${HARI_INI_SQL})::int AS hijau,
+            COUNT(*) FILTER (WHERE ${TGL_JT_SQL} < ${HARI_INI_SQL} AND ${TGL_MERAH_SQL} >= ${HARI_INI_SQL})::int AS kuning,
+            COUNT(*) FILTER (WHERE ${TGL_MERAH_SQL} < ${HARI_INI_SQL})::int AS merah,
+            COALESCE(SUM(p."sisaPinjaman") FILTER (WHERE ${TGL_JT_SQL} >= ${HARI_INI_SQL}), 0)::double precision AS "sisaHijau",
+            COALESCE(SUM(p."sisaPinjaman") FILTER (WHERE ${TGL_JT_SQL} < ${HARI_INI_SQL} AND ${TGL_MERAH_SQL} >= ${HARI_INI_SQL}), 0)::double precision AS "sisaKuning",
+            COALESCE(SUM(p."sisaPinjaman") FILTER (WHERE ${TGL_MERAH_SQL} < ${HARI_INI_SQL}), 0)::double precision AS "sisaMerah"
+          FROM "Pinjaman" p
+          JOIN "Anggota" a ON a."id" = p."anggotaId"
+          ${whereAktifSql}
+        `,
   ])
 
-  const totals = groupedSummary.reduce(
-    (acc, g) => {
-      const sumPokok = Number(g._sum.jumlahPinjaman ?? 0)
-      const sumSisa = Number(g._sum.sisaPinjaman ?? 0)
-      const jasaBlnGroup = Math.round(sumPokok * (Number(g.bungaPersen) / 100))
-      acc.pokokAwal += sumPokok
-      acc.jasaBulanan += jasaBlnGroup
-      acc.totalJasaEstimasi += jasaBlnGroup * Number(g.tenorBulan)
-      acc.sisaPokok += sumSisa
-      if (g.status === 'Aktif') acc.aktifCount += g._count.id
-      return acc
-    },
-    {
-      pokokAwal: 0,
-      totalJasaEstimasi: 0,
-      jasaBulanan: 0,
-      sisaPokok: 0,
-      aktifCount: 0,
-    }
-  )
+  const ids = idRows.map((r) => r.id)
+  const fetched =
+    ids.length === 0
+      ? []
+      : await prisma.pinjaman.findMany({
+          where: { id: { in: ids } },
+          select: pinjamanSelect,
+        })
+  const rows = urutkanSesuaiIds(fetched, ids)
+
+  const s = summaryRows[0]
+  const tc = tenorCountRows[0]
 
   return {
     bulanSekarangKey,
@@ -534,8 +584,24 @@ export async function getPinjamanPaginated({
       resortAnggota: p.anggota.resort,
       sudahDiperbaruiBulanIni: p.riwayatAngsuran.length > 0,
     })),
-    total,
-    totals,
+    total: Number(s?.total ?? 0),
+    totals: {
+      pokokAwal: Number(s?.pokokAwal ?? 0),
+      totalJasaEstimasi: Number(s?.totalJasaEstimasi ?? 0),
+      jasaBulanan: Number(s?.jasaBulanan ?? 0),
+      sisaPokok: Number(s?.sisaPokok ?? 0),
+      jasaTerbayar: Number(s?.jasaTerbayar ?? 0),
+      aktifCount: Number(s?.aktifCount ?? 0),
+    },
+    tenorCounts: {
+      aktif: Number(tc?.aktif ?? 0),
+      hijau: Number(tc?.hijau ?? 0),
+      kuning: Number(tc?.kuning ?? 0),
+      merah: Number(tc?.merah ?? 0),
+      sisaHijau: Number(tc?.sisaHijau ?? 0),
+      sisaKuning: Number(tc?.sisaKuning ?? 0),
+      sisaMerah: Number(tc?.sisaMerah ?? 0),
+    },
     page: safePage,
     perPage: safePerPage,
   }

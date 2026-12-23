@@ -115,10 +115,10 @@ export function cekStatusTenorPinjaman(p: any, referensiHari?: Date): InfoStatus
     }
   }
 
-  // MERAH: sudah lebih dari 1 tahun melewati akhir tenor
+  // MERAH: sudah lebih dari 1 tahun melewati akhir tenor (Macet)
   return {
     kode: 'MERAH',
-    label: 'Lewat > 1 Thn',
+    label: 'Macet (> 1 Thn)',
     keterangan: `Lewat ${formatDurasiHari(Math.abs(sisaHari))}`,
     sisaPinjaman,
     tglJatuhTempo,

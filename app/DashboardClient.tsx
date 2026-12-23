@@ -15,6 +15,7 @@ import {
   Lock,
   ClipboardList,
   RefreshCw,
+  Archive,
 } from 'lucide-react'
 import {
   getInitialDashboardData,
@@ -30,6 +31,7 @@ import TabRingkasan from '@/components/tabs/TabRingkasan'
 import TabLaporanHarian from '@/components/tabs/TabLaporanHarian'
 import TabAnggota from '@/components/tabs/TabAnggota'
 import TabPinjaman from '@/components/tabs/TabPinjaman'
+import TabArsip from '@/components/tabs/TabArsip'
 import TabBukuTabungan from '@/components/tabs/TabBukuTabungan'
 import TabJasa05 from '@/components/tabs/TabJasa05'
 import TabInputSimpanan from '@/components/tabs/TabInputSimpanan'
@@ -39,6 +41,7 @@ export type TabKey =
   | 'LAPORAN_HARIAN'
   | 'ANGGOTA'
   | 'PINJAMAN'
+  | 'ARSIP'
   | 'BUKU_TABUNGAN'
   | 'TABEL_JASA_05'
   | 'INPUT_TRANSAKSI'
@@ -48,6 +51,7 @@ const INITIAL_TAB_VERSIONS: Record<TabKey, number> = {
   LAPORAN_HARIAN: 0,
   ANGGOTA: 0,
   PINJAMAN: 0,
+  ARSIP: 0,
   BUKU_TABUNGAN: 0,
   TABEL_JASA_05: 0,
   INPUT_TRANSAKSI: 0,
@@ -66,9 +70,7 @@ export default function DashboardClient({
 
   const [summary, setSummary] = useState<DashboardSummary>(initialSummary)
   const [activeTab, setActiveTab] = useState<TabKey>('RINGKASAN')
-  // Keep-Alive: hanya mount tab yang sudah pernah dikunjungi
   const [visitedTabs, setVisitedTabs] = useState<TabKey[]>(['RINGKASAN'])
-  // Versi per tab untuk tombol "Segarkan Tab" manual
   const [tabVersions, setTabVersions] = useState<Record<TabKey, number>>(INITIAL_TAB_VERSIONS)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [isSwitchingTab, startTabTransition] = useTransition()
@@ -95,7 +97,7 @@ export default function DashboardClient({
     if (isRefreshing) return
     setIsRefreshing(true)
     try {
-      if (activeTab === 'RINGKASAN') {
+      if (activeTab === 'RINGKASAN' || activeTab === 'ARSIP') {
         const res = await getInitialDashboardData()
         setSummary(res.summary)
         setDaftarResortMode(res.daftarResort)
@@ -131,7 +133,6 @@ export default function DashboardClient({
     else setIsKetuaMode(false)
   }
 
-  // HALAMAN LOGIN FULL SCREEN
   if (!role && status !== 'loading') {
     return (
       <div className="min-h-screen bg-gradient-to-br from-emerald-900 to-slate-900 flex items-center justify-center p-4">
@@ -223,7 +224,7 @@ export default function DashboardClient({
         </div>
       )}
 
-      {/* MENU NAVIGASI TAB + TOMBOL SEGARKAN TAB */}
+      {/* MENU NAVIGASI TAB */}
       <div className="max-w-7xl mx-auto px-6 pt-6 print:hidden">
         <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 items-center">
           {[
@@ -235,6 +236,11 @@ export default function DashboardClient({
               icon: UserPlus,
             },
             { id: 'PINJAMAN' as const, label: 'Pinjaman & Angsuran', icon: CreditCard },
+            {
+              id: 'ARSIP' as const,
+              label: `Arsip (${summary.jumlahPinjamanLunas})`,
+              icon: Archive,
+            },
             { id: 'BUKU_TABUNGAN' as const, label: 'Buku Simpanan', icon: BookOpen },
             { id: 'TABEL_JASA_05' as const, label: 'Tabel Jasa 0,5%', icon: BookMarked },
             { id: 'INPUT_TRANSAKSI' as const, label: 'Input Simpanan', icon: Wallet },
@@ -268,7 +274,7 @@ export default function DashboardClient({
         </div>
       </div>
 
-      {/* KONTEN TAB (KEEP-ALIVE: LAZY MOUNT + HIDE VIA CSS) */}
+      {/* KONTEN TAB (KEEP-ALIVE) */}
       <main
         className={`max-w-7xl mx-auto px-6 py-6 transition-opacity ${
           isSwitchingTab ? 'opacity-70' : 'opacity-100'
@@ -311,6 +317,19 @@ export default function DashboardClient({
           <div className={activeTab === 'PINJAMAN' ? '' : 'hidden'}>
             <TabPinjaman
               key={tabVersions.PINJAMAN}
+              role={role}
+              daftarResort={daftarResortMode}
+              showToast={showToast}
+              onOpenKuitansi={setKuitansiModal}
+              onPrintModalChange={setIsPrintModalOpen}
+            />
+          </div>
+        )}
+
+        {visitedTabs.includes('ARSIP') && (
+          <div className={activeTab === 'ARSIP' ? '' : 'hidden'}>
+            <TabArsip
+              key={tabVersions.ARSIP}
               role={role}
               daftarResort={daftarResortMode}
               showToast={showToast}
