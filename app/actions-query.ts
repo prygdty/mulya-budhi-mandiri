@@ -356,13 +356,14 @@ export async function getAnggotaPaginated({
 }
 
 // ======================================================
-// 3. TAB PINJAMAN & ARSIP: FILTER TENOR (MACET/KELUAR/DALAM) + SORTING
+// 3. TAB PINJAMAN & ARSIP: FILTER TENOR + TARGET POKOK & JASA (PER BULAN / GLOBAL)
 // ======================================================
 export async function getPinjamanPaginated({
   page = 1,
   perPage = 50,
   resort = '',
   bulan = '',
+  bulanTarget = '',
   search = '',
   sort = 'terbaru',
   filterStatus = 'Aktif',
@@ -372,6 +373,7 @@ export async function getPinjamanPaginated({
   perPage?: number
   resort?: string
   bulan?: string
+  bulanTarget?: string
   search?: string
   sort?: 'terbaru' | 'terlama' | 'noAnggota' | 'tenorMacet' | 'tenorHijau'
   filterStatus?: 'SEMUA' | 'Aktif' | 'Lunas'
@@ -387,6 +389,13 @@ export async function getPinjamanPaginated({
     mulai: mulaiBulanIni,
     akhir: akhirBulanIni,
   } = getBatasBulanWIB('')
+
+  // Rentang bulan untuk realisasi & target bulanan (default bulan berjalan WIB)
+  const {
+    bulanKey: bulanTargetKey,
+    mulai: mulaiTarget,
+    akhir: akhirTarget,
+  } = getBatasBulanWIB(bulanTarget)
 
   const batasBulan =
     bulan && /^\d{4}-(0[1-9]|1[0-2])$/.test(bulan)
@@ -509,7 +518,11 @@ export async function getPinjamanPaginated({
         total: number
         aktifCount: number
         pokokAwal: number
+        pokokTerbayarGlobal: number
+        targetPokokBulanan: number
+        pokokTerbayarBulanIni: number
         jasaBulanan: number
+        jasaTerbayarBulanIni: number
         totalJasaEstimasi: number
         sisaPokok: number
         jasaTerbayar: number
@@ -519,12 +532,25 @@ export async function getPinjamanPaginated({
         COUNT(*)::int AS total,
         COUNT(*) FILTER (WHERE p."status" = 'Aktif')::int AS "aktifCount",
         COALESCE(SUM(p."jumlahPinjaman"), 0)::double precision AS "pokokAwal",
+        COALESCE(SUM(GREATEST(0, p."jumlahPinjaman" - p."sisaPinjaman")), 0)::double precision AS "pokokTerbayarGlobal",
+        COALESCE(SUM(ROUND((p."jumlahPinjaman"::numeric / GREATEST(1, p."tenorBulan")))), 0)::double precision AS "targetPokokBulanan",
+        COALESCE(SUM(COALESCE(pb."pokokBulanIni", 0)), 0)::double precision AS "pokokTerbayarBulanIni",
         COALESCE(SUM(ROUND((p."jumlahPinjaman" * (p."bungaPersen" / 100.0))::numeric)), 0)::double precision AS "jasaBulanan",
+        COALESCE(SUM(COALESCE(pb."jasaBulanIni", 0)), 0)::double precision AS "jasaTerbayarBulanIni",
         COALESCE(SUM(ROUND((p."jumlahPinjaman" * (p."bungaPersen" / 100.0))::numeric) * p."tenorBulan"), 0)::double precision AS "totalJasaEstimasi",
         COALESCE(SUM(p."sisaPinjaman"), 0)::double precision AS "sisaPokok",
         COALESCE(SUM(p."jasaTerbayar"), 0)::double precision AS "jasaTerbayar"
       FROM "Pinjaman" p
       JOIN "Anggota" a ON a."id" = p."anggotaId"
+      LEFT JOIN (
+        SELECT
+          pa."pinjamanId",
+          COALESCE(SUM(pa."bayarPokok"), 0)::double precision AS "pokokBulanIni",
+          COALESCE(SUM(pa."bayarJasa"), 0)::double precision AS "jasaBulanIni"
+        FROM "PembayaranAngsuran" pa
+        WHERE pa."tglBayar" >= ${mulaiTarget} AND pa."tglBayar" < ${akhirTarget}
+        GROUP BY pa."pinjamanId"
+      ) pb ON pb."pinjamanId" = p."id"
       ${whereSql}
     `,
     filterStatus === 'Lunas'
@@ -555,13 +581,36 @@ export async function getPinjamanPaginated({
   ])
 
   const ids = idRows.map((r) => r.id)
-  const fetched =
+  const [fetched, bayarBulanIniGroup] =
     ids.length === 0
-      ? []
-      : await prisma.pinjaman.findMany({
-          where: { id: { in: ids } },
-          select: pinjamanSelect,
-        })
+      ? [[], []]
+      : await Promise.all([
+          prisma.pinjaman.findMany({
+            where: { id: { in: ids } },
+            select: pinjamanSelect,
+          }),
+          filterStatus === 'Lunas'
+            ? Promise.resolve([])
+            : prisma.pembayaranAngsuran.groupBy({
+                by: ['pinjamanId'],
+                where: {
+                  pinjamanId: { in: ids },
+                  tglBayar: { gte: mulaiTarget, lt: akhirTarget },
+                },
+                _sum: { bayarPokok: true, bayarJasa: true },
+              }),
+        ])
+
+  const bayarBulanIniMap = new Map(
+    bayarBulanIniGroup.map((g) => [
+      g.pinjamanId,
+      {
+        pokok: Number(g._sum.bayarPokok ?? 0),
+        jasa: Number(g._sum.bayarJasa ?? 0),
+      },
+    ])
+  )
+
   const rows = urutkanSesuaiIds(fetched, ids)
 
   const s = summaryRows[0]
@@ -569,26 +618,37 @@ export async function getPinjamanPaginated({
 
   return {
     bulanSekarangKey,
-    rows: rows.map((p) => ({
-      id: p.id,
-      tglPencairan: p.tglPencairan.toISOString(),
-      jumlahPinjaman: p.jumlahPinjaman,
-      tenorBulan: p.tenorBulan,
-      bungaPersen: p.bungaPersen,
-      sisaPinjaman: p.sisaPinjaman,
-      jasaTerbayar: p.jasaTerbayar,
-      status: p.status,
-      namaAnggota: p.anggota.namaLengkap,
-      noAnggota: p.anggota.noAnggota,
-      alamatAnggota: p.anggota.alamat,
-      resortAnggota: p.anggota.resort,
-      sudahDiperbaruiBulanIni: p.riwayatAngsuran.length > 0,
-    })),
+    bulanTargetKey,
+    rows: rows.map((p) => {
+      const blnIni = bayarBulanIniMap.get(p.id)
+      return {
+        id: p.id,
+        tglPencairan: p.tglPencairan.toISOString(),
+        jumlahPinjaman: p.jumlahPinjaman,
+        tenorBulan: p.tenorBulan,
+        bungaPersen: p.bungaPersen,
+        sisaPinjaman: p.sisaPinjaman,
+        jasaTerbayar: p.jasaTerbayar,
+        pokokTerbayarGlobal: Math.max(0, p.jumlahPinjaman - p.sisaPinjaman),
+        pokokBulanIni: blnIni?.pokok ?? 0,
+        jasaBulanIni: blnIni?.jasa ?? 0,
+        status: p.status,
+        namaAnggota: p.anggota.namaLengkap,
+        noAnggota: p.anggota.noAnggota,
+        alamatAnggota: p.anggota.alamat,
+        resortAnggota: p.anggota.resort,
+        sudahDiperbaruiBulanIni: p.riwayatAngsuran.length > 0,
+      }
+    }),
     total: Number(s?.total ?? 0),
     totals: {
       pokokAwal: Number(s?.pokokAwal ?? 0),
+      pokokTerbayarGlobal: Number(s?.pokokTerbayarGlobal ?? 0),
+      targetPokokBulanan: Number(s?.targetPokokBulanan ?? 0),
+      pokokTerbayarBulanIni: Number(s?.pokokTerbayarBulanIni ?? 0),
       totalJasaEstimasi: Number(s?.totalJasaEstimasi ?? 0),
       jasaBulanan: Number(s?.jasaBulanan ?? 0),
+      jasaTerbayarBulanIni: Number(s?.jasaTerbayarBulanIni ?? 0),
       sisaPokok: Number(s?.sisaPokok ?? 0),
       jasaTerbayar: Number(s?.jasaTerbayar ?? 0),
       aktifCount: Number(s?.aktifCount ?? 0),
@@ -717,10 +777,18 @@ export async function getRiwayatAngsuranPaginated({
     return urutkanSesuaiIds(fetched, ids)
   }
 
-  const [rows, total] = await Promise.all([
+  const [rows, total, aggTotal] = await Promise.all([
     fetchRows(),
     prisma.pembayaranAngsuran.count({ where }),
+    prisma.pembayaranAngsuran.aggregate({
+      where,
+      _sum: { bayarPokok: true, bayarJasa: true },
+    }),
   ])
+
+  const totalPokokMasuk = Number(aggTotal._sum.bayarPokok ?? 0)
+  const totalJasaMasuk = Number(aggTotal._sum.bayarJasa ?? 0)
+  const totalAngsuranMasuk = totalPokokMasuk + totalJasaMasuk
 
   return {
     rows: rows.map((r) => ({
@@ -736,6 +804,11 @@ export async function getRiwayatAngsuranPaginated({
       resortAnggota: r.pinjaman.anggota.resort,
     })),
     total,
+    totals: {
+      totalPokokMasuk,
+      totalJasaMasuk,
+      totalAngsuranMasuk,
+    },
     page: safePage,
     perPage: safePerPage,
   }

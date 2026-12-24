@@ -20,6 +20,8 @@ import {
   CheckCircle2,
   RotateCcw,
   AlertTriangle,
+  Target,
+  Wallet,
 } from 'lucide-react'
 import {
   ajukanPinjaman,
@@ -69,6 +71,15 @@ function hitungInfoJasa(p: {
     sisaTargetJasa,
     jasaSudahLunas,
   }
+}
+
+function formatLabelBulan(bulanKey: string) {
+  const [t, b] = String(bulanKey || '').split('-').map(Number)
+  if (!t || !b) return 'Bulan Ini'
+  return new Date(t, b - 1, 1).toLocaleDateString('id-ID', {
+    month: 'long',
+    year: 'numeric',
+  })
 }
 
 type KonfirmasiModalState =
@@ -142,7 +153,7 @@ export default function TabPinjaman({
   const [tglBayarForm, setTglBayarForm] = useState(todayStr)
   const [pakaiPenaMerah, setPakaiPenaMerah] = useState(false)
 
-  // --- TABEL 1: DAFTAR HUTANG PINJAMAN (DEFAULT AKTIF + FILTER TENOR) ---
+  // --- TABEL 1: DAFTAR HUTANG PINJAMAN (FILTER TENOR + TARGET POKOK & JASA) ---
   const [resortPinj, setResortPinj] = useState('')
   const [bulanPinj, setBulanPinj] = useState('')
   const [searchPinj, setSearchPinj] = useState('')
@@ -151,13 +162,16 @@ export default function TabPinjaman({
   >('tenorMacet')
   const [statusPinj, setStatusPinj] = useState<'SEMUA' | 'Aktif' | 'Lunas'>('Aktif')
   const [filterTenor, setFilterTenor] = useState<'SEMUA' | 'HIJAU' | 'KUNING' | 'MERAH'>('SEMUA')
+  const [modeTarget, setModeTarget] = useState<'BULANAN' | 'GLOBAL'>('BULANAN')
+  const [bulanTarget, setBulanTarget] = useState<string>(() => getBulanSekarangWIB())
   const [pagePinj, setPagePinj] = useState(1)
   const [dataPinj, setDataPinj] = useState<Awaited<ReturnType<typeof getPinjamanPaginated>> | null>(null)
   const [loadingPinj, setLoadingPinj] = useState(false)
 
-  // --- TABEL 2: RIWAYAT BAYAR ---
+  // --- TABEL 2: RIWAYAT BAYAR (PER BULAN / GLOBAL + TOTAL ANGSURAN MASUK) ---
   const [resortAngs, setResortAngs] = useState('')
-  const [bulanAngs, setBulanAngs] = useState('')
+  const [modeAngs, setModeAngs] = useState<'BULANAN' | 'GLOBAL'>('BULANAN')
+  const [bulanAngs, setBulanAngs] = useState<string>(() => getBulanSekarangWIB())
   const [searchAngs, setSearchAngs] = useState('')
   const [sortAngs, setSortAngs] = useState<'terbaru' | 'terlama' | 'noAnggota'>('terbaru')
   const [pageAngs, setPageAngs] = useState(1)
@@ -205,7 +219,7 @@ export default function TabPinjaman({
     return () => clearTimeout(t)
   }, [role, subView, resortBayarForm, searchFormAngsuran, refreshTick])
 
-  // Fetch Tabel 1: Daftar Pinjaman
+  // Fetch Tabel 1: Daftar Pinjaman (+ Target Pokok & Jasa)
   useEffect(() => {
     if (subView !== 'UTAMA') return
     const t = setTimeout(() => {
@@ -215,6 +229,7 @@ export default function TabPinjaman({
         perPage: 50,
         resort: resortPinj,
         bulan: bulanPinj,
+        bulanTarget,
         search: searchPinj,
         sort: sortPinj,
         filterStatus: statusPinj,
@@ -229,6 +244,7 @@ export default function TabPinjaman({
     pagePinj,
     resortPinj,
     bulanPinj,
+    bulanTarget,
     searchPinj,
     sortPinj,
     statusPinj,
@@ -236,7 +252,7 @@ export default function TabPinjaman({
     refreshTick,
   ])
 
-  // Fetch Tabel 2: Riwayat Angsuran
+  // Fetch Tabel 2: Riwayat Angsuran (+ Total Angsuran Masuk Per Bulan / Global)
   useEffect(() => {
     if (subView !== 'UTAMA') return
     const t = setTimeout(() => {
@@ -245,7 +261,7 @@ export default function TabPinjaman({
         page: pageAngs,
         perPage: 50,
         resort: resortAngs,
-        bulan: bulanAngs,
+        bulan: modeAngs === 'BULANAN' ? bulanAngs : '',
         search: searchAngs,
         sort: sortAngs,
       })
@@ -253,7 +269,7 @@ export default function TabPinjaman({
         .finally(() => setLoadingAngs(false))
     }, 250)
     return () => clearTimeout(t)
-  }, [subView, pageAngs, resortAngs, bulanAngs, searchAngs, sortAngs, refreshTick])
+  }, [subView, pageAngs, resortAngs, modeAngs, bulanAngs, searchAngs, sortAngs, refreshTick])
 
   // Fetch Sub-tab: Buku Talangan
   useEffect(() => {
@@ -291,7 +307,6 @@ export default function TabPinjaman({
     [showToast]
   )
 
-  // Ceklis TTD -> simpan ke DB & langsung perbarui penanda "Diperbarui" di Tabel Daftar Hutang
   const handleToggleTtd = async (ang: any) => {
     if (role !== 'ADMIN' || !kartuModal) return
     const baru = !ang.sudahTtd
@@ -382,7 +397,6 @@ export default function TabPinjaman({
     }
   }
 
-  // Toggle Pena Merah -> otomatis kunci pokok ke 0
   const handleTogglePenaMerah = (aktif: boolean) => {
     setPakaiPenaMerah(aktif)
     const p = opsiPinjamanBayar.find((item) => item.id === selectedPinjamanBayarId)
@@ -405,7 +419,6 @@ export default function TabPinjaman({
     : 0
   const hasilSimulasi = hitungPinjaman(simPinjaman, tenorNum, bungaNum, saldoSimpananPeminjam)
 
-  // --- BUKA POP-UP VERIFIKASI PENCAIRAN ---
   const handleMintaVerifikasiPencairan = (e: React.FormEvent) => {
     e.preventDefault()
     if (submitLockRef.current || isPending) return
@@ -432,7 +445,6 @@ export default function TabPinjaman({
     })
   }
 
-  // --- BUKA POP-UP VERIFIKASI BAYAR ANGSURAN ---
   const handleMintaVerifikasiAngsuran = (e: React.FormEvent) => {
     e.preventDefault()
     if (submitLockRef.current || isPending) return
@@ -467,7 +479,6 @@ export default function TabPinjaman({
     })
   }
 
-  // --- EKSEKUSI SETELAH KONFIRMASI (TERKUNCI ANTI DOUBLE-CLICK) ---
   const handleEksekusiKonfirmasi = async () => {
     if (!konfirmasiModal || submitLockRef.current) return
     submitLockRef.current = true
@@ -543,6 +554,42 @@ export default function TabPinjaman({
     return new Date(t, b - 1, 1).toLocaleDateString('id-ID', { month: 'short', year: 'numeric' })
   })()
 
+  const labelBulanTarget = formatLabelBulan(dataPinj?.bulanTargetKey || bulanTarget)
+  const labelBulanAngs = formatLabelBulan(bulanAngs)
+
+  // Hitung ringkasan Target Pokok, Jasa, & Total Angsuran Masuk di Tabel 1 (BULANAN vs GLOBAL)
+  const totalSudahPokok =
+    modeTarget === 'BULANAN'
+      ? dataPinj?.totals.pokokTerbayarBulanIni ?? 0
+      : dataPinj?.totals.pokokTerbayarGlobal ?? 0
+  const totalTargetPokok =
+    modeTarget === 'BULANAN'
+      ? dataPinj?.totals.targetPokokBulanan ?? 0
+      : dataPinj?.totals.pokokAwal ?? 0
+  const persenPokok =
+    totalTargetPokok > 0 ? Math.min(100, Math.round((totalSudahPokok / totalTargetPokok) * 100)) : 0
+  const kurangPokok = Math.max(0, totalTargetPokok - totalSudahPokok)
+
+  const totalSudahJasa =
+    modeTarget === 'BULANAN'
+      ? dataPinj?.totals.jasaTerbayarBulanIni ?? 0
+      : dataPinj?.totals.jasaTerbayar ?? 0
+  const totalTargetJasa =
+    modeTarget === 'BULANAN'
+      ? dataPinj?.totals.jasaBulanan ?? 0
+      : dataPinj?.totals.totalJasaEstimasi ?? 0
+  const persenJasa =
+    totalTargetJasa > 0 ? Math.min(100, Math.round((totalSudahJasa / totalTargetJasa) * 100)) : 0
+  const kurangJasa = Math.max(0, totalTargetJasa - totalSudahJasa)
+
+  const totalSudahAngsuran = totalSudahPokok + totalSudahJasa
+  const totalTargetAngsuran = totalTargetPokok + totalTargetJasa
+  const persenAngsuran =
+    totalTargetAngsuran > 0
+      ? Math.min(100, Math.round((totalSudahAngsuran / totalTargetAngsuran) * 100))
+      : 0
+  const kurangAngsuran = Math.max(0, totalTargetAngsuran - totalSudahAngsuran)
+
   // Hitung status jasa lunas live untuk Kartu Angsuran
   const infoJasaKartu = kartuModal
     ? hitungInfoJasa({
@@ -602,7 +649,7 @@ export default function TabPinjaman({
         <>
           {role === 'ADMIN' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {/* FORM 1: PENCAIRAN PINJAMAN (DENGAN VERIFIKASI) */}
+              {/* FORM 1: PENCAIRAN PINJAMAN */}
               <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
                 <h2 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
                   <CreditCard className="w-5 h-5 text-emerald-700" /> Pencairan Pinjaman Baru
@@ -719,7 +766,7 @@ export default function TabPinjaman({
                 </form>
               </div>
 
-              {/* FORM 2: PEMBAYARAN ANGSURAN (+ PEMBERITAHUAN JASA LUNAS + PENA MERAH + VERIFIKASI) */}
+              {/* FORM 2: PEMBAYARAN ANGSURAN */}
               <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
                 <h2 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
                   <Receipt className="w-5 h-5 text-amber-600" /> Pembayaran Angsuran
@@ -778,7 +825,6 @@ export default function TabPinjaman({
                     </div>
                   </div>
 
-                  {/* PEMBERITAHUAN STATUS JASA PINJAMAN TERPILIH */}
                   {infoJasaTerpilih && (
                     infoJasaTerpilih.jasaSudahLunas ? (
                       <div className="bg-emerald-50 border-2 border-emerald-400 rounded-xl p-3 flex items-start gap-2.5 text-emerald-900">
@@ -881,7 +927,6 @@ export default function TabPinjaman({
                     </div>
                   </div>
 
-                  {/* OPSI PENA MERAH (KHUSUS DANA TALANGAN JASA) */}
                   <label
                     className={`flex items-center justify-between gap-3 p-3 rounded-xl border-2 cursor-pointer transition ${
                       pakaiPenaMerah
@@ -968,7 +1013,7 @@ export default function TabPinjaman({
             </div>
           )}
 
-          {/* TABEL 1: DAFTAR HUTANG PINJAMAN (FILTER MACET/KELUAR/DALAM TENOR + PENANDA DIPERBARUI + JASA LUNAS) */}
+          {/* TABEL 1: DAFTAR HUTANG PINJAMAN (+ FILTER TENOR + TARGET & TOTAL ANGSURAN MASUK PER BULAN / GLOBAL) */}
           <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-x-auto">
             <div className="p-4 bg-emerald-900 text-white flex flex-wrap justify-between items-center gap-3">
               <h3 className="font-bold text-sm uppercase tracking-wider flex items-center gap-2">
@@ -1018,6 +1063,7 @@ export default function TabPinjaman({
                 </div>
                 <input
                   type="month"
+                  title="Filter bulan pencairan pinjaman"
                   value={bulanPinj}
                   onChange={(e) => {
                     setBulanPinj(e.target.value)
@@ -1167,14 +1213,181 @@ export default function TabPinjaman({
               </button>
             </div>
 
+            {/* PANEL TOTAL ANGSURAN MASUK + TARGET POKOK & JASA (PER BULAN / GLOBAL) */}
+            <div className="p-3.5 bg-white border-b border-slate-200 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Target className="w-4 h-4 text-emerald-700" />
+                  <span className="text-xs font-extrabold uppercase tracking-wide text-slate-800">
+                    Total Angsuran Masuk &amp; Target (Pokok + Jasa)
+                  </span>
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">
+                    {modeTarget === 'BULANAN' ? `Bulan ${labelBulanTarget}` : 'Global (Total Tenor)'}
+                    {resortPinj ? ` • ${resortPinj}` : ' • Semua Resort'}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex rounded-lg border border-slate-300 bg-slate-100 p-0.5 text-xs font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setModeTarget('BULANAN')}
+                      className={`px-3 py-1 rounded-md transition ${
+                        modeTarget === 'BULANAN'
+                          ? 'bg-emerald-700 text-white shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Per Bulan
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setModeTarget('GLOBAL')}
+                      className={`px-3 py-1 rounded-md transition ${
+                        modeTarget === 'GLOBAL'
+                          ? 'bg-slate-800 text-white shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Global
+                    </button>
+                  </div>
+
+                  {modeTarget === 'BULANAN' && (
+                    <input
+                      type="month"
+                      title="Pilih bulan target angsuran"
+                      value={bulanTarget}
+                      onChange={(e) => {
+                        if (e.target.value) setBulanTarget(e.target.value)
+                      }}
+                      className="border border-emerald-300 bg-emerald-50 text-emerald-950 rounded-lg px-2.5 py-1 text-xs font-mono font-bold"
+                    />
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {/* KARTU 1: TOTAL ANGSURAN MASUK (POKOK + JASA) */}
+                <div className="rounded-xl border-2 border-emerald-300 bg-emerald-50/80 p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-extrabold uppercase text-emerald-900 flex items-center gap-1">
+                      <Wallet className="w-3.5 h-3.5 text-emerald-700" />
+                      Total Angsuran Masuk ({modeTarget === 'BULANAN' ? labelBulanTarget : 'Global'})
+                    </span>
+                    <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-200 text-emerald-950">
+                      {persenAngsuran}%
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-sm md:text-base font-extrabold text-slate-900 font-mono">
+                    <span className="text-emerald-700">
+                      Rp {totalSudahAngsuran.toLocaleString('id-ID')}
+                    </span>
+                    <span className="text-slate-400 mx-1.5">/</span>
+                    <span className="text-emerald-950">
+                      Rp {totalTargetAngsuran.toLocaleString('id-ID')}
+                    </span>
+                  </p>
+                  <div className="w-full h-2 bg-emerald-200/80 rounded-full overflow-hidden mt-2">
+                    <div
+                      className="h-full bg-emerald-600 transition-all duration-300"
+                      style={{ width: `${persenAngsuran}%` }}
+                    />
+                  </div>
+                  <div className="flex justify-between items-center text-[11px] text-emerald-900/90 mt-1.5">
+                    <span>Pokok + Jasa masuk</span>
+                    <span className="font-bold">
+                      {kurangAngsuran > 0
+                        ? `Kurang: Rp ${kurangAngsuran.toLocaleString('id-ID')}`
+                        : '✓ Target Tercapai'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* KARTU 2: TARGET POKOK */}
+                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-extrabold uppercase text-amber-900">
+                      Target Pokok ({modeTarget === 'BULANAN' ? labelBulanTarget : 'Global'})
+                    </span>
+                    <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-amber-200 text-amber-950">
+                      {persenPokok}%
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-sm md:text-base font-extrabold text-slate-900 font-mono">
+                    <span className="text-emerald-700">
+                      Rp {totalSudahPokok.toLocaleString('id-ID')}
+                    </span>
+                    <span className="text-slate-400 mx-1.5">/</span>
+                    <span className="text-amber-900">
+                      Rp {totalTargetPokok.toLocaleString('id-ID')}
+                    </span>
+                  </p>
+                  <div className="w-full h-2 bg-amber-200/80 rounded-full overflow-hidden mt-2">
+                    <div
+                      className="h-full bg-amber-600 transition-all duration-300"
+                      style={{ width: `${persenPokok}%` }}
+                    />
+                  </div>
+                  <div className="flex justify-between items-center text-[11px] text-amber-900/90 mt-1.5">
+                    <span>Pokok dibayar</span>
+                    <span className="font-bold">
+                      {kurangPokok > 0
+                        ? `Kurang: Rp ${kurangPokok.toLocaleString('id-ID')}`
+                        : '✓ Target Pokok Tercapai'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* KARTU 3: TARGET JASA */}
+                <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-extrabold uppercase text-blue-900">
+                      Target Jasa ({modeTarget === 'BULANAN' ? labelBulanTarget : 'Global'})
+                    </span>
+                    <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-blue-200 text-blue-950">
+                      {persenJasa}%
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-sm md:text-base font-extrabold text-slate-900 font-mono">
+                    <span className="text-emerald-700">
+                      Rp {totalSudahJasa.toLocaleString('id-ID')}
+                    </span>
+                    <span className="text-slate-400 mx-1.5">/</span>
+                    <span className="text-blue-900">
+                      Rp {totalTargetJasa.toLocaleString('id-ID')}
+                    </span>
+                  </p>
+                  <div className="w-full h-2 bg-blue-200/80 rounded-full overflow-hidden mt-2">
+                    <div
+                      className="h-full bg-blue-600 transition-all duration-300"
+                      style={{ width: `${persenJasa}%` }}
+                    />
+                  </div>
+                  <div className="flex justify-between items-center text-[11px] text-blue-900/90 mt-1.5">
+                    <span>Jasa dibayar</span>
+                    <span className="font-bold">
+                      {kurangJasa > 0
+                        ? `Kurang: Rp ${kurangJasa.toLocaleString('id-ID')}`
+                        : '✓ Target Jasa Tercapai'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <table className="w-full text-left border-collapse text-sm">
               <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
                 <tr>
                   <th className="py-3 px-4">Tgl Pinjam</th>
                   <th className="py-3 px-4">Anggota</th>
                   <th className="py-3 px-3 text-center">Resort</th>
-                  <th className="py-3 px-3 text-right">Pokok Awal</th>
-                  <th className="py-3 px-3 text-right">Jasa / Bln</th>
+                  <th className="py-3 px-3 text-right">
+                    {modeTarget === 'BULANAN' ? 'Pokok (Bayar / Target Bln)' : 'Pokok (Bayar / Global)'}
+                  </th>
+                  <th className="py-3 px-3 text-right">
+                    {modeTarget === 'BULANAN' ? 'Jasa (Bayar / Target Bln)' : 'Jasa (Bayar / Global)'}
+                  </th>
                   <th className="py-3 px-3 text-center">Status Tenor</th>
                   <th className="py-3 px-3 text-right text-amber-800">Sisa Pokok</th>
                   <th className="py-3 px-3 text-center">Kartu</th>
@@ -1192,6 +1405,20 @@ export default function TabPinjaman({
                   dataPinj.rows.map((p) => {
                     const infoJasa = hitungInfoJasa(p)
                     const st = cekStatusTenorPinjaman(p)
+
+                    const targetPokokBln = Math.round(p.jumlahPinjaman / Math.max(1, p.tenorBulan))
+                    const pokokSudah =
+                      modeTarget === 'BULANAN' ? p.pokokBulanIni : p.pokokTerbayarGlobal
+                    const pokokTarget =
+                      modeTarget === 'BULANAN' ? targetPokokBln : p.jumlahPinjaman
+                    const pokokTercapai = pokokTarget > 0 && pokokSudah >= pokokTarget
+
+                    const jasaSudah =
+                      modeTarget === 'BULANAN' ? p.jasaBulanIni : infoJasa.jasaTerbayar
+                    const jasaTarget =
+                      modeTarget === 'BULANAN' ? infoJasa.jasaBulanan : infoJasa.targetTotalJasa
+                    const jasaTercapai = jasaTarget > 0 && jasaSudah >= jasaTarget
+
                     return (
                       <tr key={p.id} className={`transition ${st.rowClass}`}>
                         <td className="py-3 px-4 font-mono text-xs cursor-pointer" onClick={() => bukaKartuPinjaman(p)}>
@@ -1221,12 +1448,51 @@ export default function TabPinjaman({
                             {p.resortAnggota}
                           </span>
                         </td>
+
+                        {/* KOLOM POKOK: SUDAH BAYAR / TARGET */}
                         <td className="py-3 px-3 text-right whitespace-nowrap">
-                          Rp {p.jumlahPinjaman.toLocaleString('id-ID')}
+                          <div className="font-mono text-xs font-extrabold">
+                            <span
+                              className={
+                                pokokTercapai
+                                  ? 'text-emerald-700'
+                                  : pokokSudah > 0
+                                  ? 'text-amber-700'
+                                  : 'text-slate-500'
+                              }
+                            >
+                              Rp {pokokSudah.toLocaleString('id-ID')}
+                            </span>
+                            <span className="text-slate-400 mx-1">/</span>
+                            <span className="text-slate-800">
+                              Rp {pokokTarget.toLocaleString('id-ID')}
+                            </span>
+                          </div>
+                          <span className="block text-[10px] text-slate-500 mt-0.5">
+                            Pinjaman: Rp {p.jumlahPinjaman.toLocaleString('id-ID')}
+                          </span>
                         </td>
-                        <td className="py-3 px-3 text-right font-semibold text-blue-900 whitespace-nowrap">
-                          <span>Rp {infoJasa.jasaBulanan.toLocaleString('id-ID')}</span>
-                          {infoJasa.jasaSudahLunas && (
+
+                        {/* KOLOM JASA: SUDAH BAYAR / TARGET */}
+                        <td className="py-3 px-3 text-right whitespace-nowrap">
+                          <div className="font-mono text-xs font-extrabold">
+                            <span
+                              className={
+                                jasaTercapai || infoJasa.jasaSudahLunas
+                                  ? 'text-emerald-700'
+                                  : jasaSudah > 0
+                                  ? 'text-blue-700'
+                                  : 'text-slate-500'
+                              }
+                            >
+                              Rp {jasaSudah.toLocaleString('id-ID')}
+                            </span>
+                            <span className="text-slate-400 mx-1">/</span>
+                            <span className="text-blue-900">
+                              Rp {jasaTarget.toLocaleString('id-ID')}
+                            </span>
+                          </div>
+                          {infoJasa.jasaSudahLunas ? (
                             <span
                               title={`Total jasa terbayar Rp ${infoJasa.jasaTerbayar.toLocaleString('id-ID')} dari target Rp ${infoJasa.targetTotalJasa.toLocaleString('id-ID')}`}
                               className="block mt-0.5"
@@ -1235,8 +1501,15 @@ export default function TabPinjaman({
                                 <CheckCircle2 className="w-3 h-3" /> Jasa Lunas
                               </span>
                             </span>
-                          )}
+                          ) : modeTarget === 'BULANAN' && jasaTercapai ? (
+                            <span className="block mt-0.5">
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-300 text-[10px] font-bold">
+                                ✓ Lunas Bln Ini
+                              </span>
+                            </span>
+                          ) : null}
                         </td>
+
                         <td className="py-3 px-3 text-center whitespace-nowrap">
                           <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full inline-block ${st.badgeClass}`}>
                             {st.label}
@@ -1310,16 +1583,28 @@ export default function TabPinjaman({
                   })
                 )}
                 {dataPinj && dataPinj.rows.length > 0 && (
-                  <tr className="bg-slate-200 font-extrabold text-slate-800 border-t-2 border-slate-400">
-                    <td colSpan={3} className="py-3 px-4 text-right uppercase">Total Filter:</td>
-                    <td className="py-3 px-3 text-right">
-                      Rp {dataPinj.totals.pokokAwal.toLocaleString('id-ID')}
+                  <tr className="bg-slate-200 font-extrabold text-slate-800 border-t-2 border-slate-400 text-xs font-mono">
+                    <td colSpan={3} className="py-3 px-4 text-right uppercase font-sans">
+                      Total Filter ({modeTarget === 'BULANAN' ? labelBulanTarget : 'Global'}):
                     </td>
-                    <td className="py-3 px-3 text-right text-blue-900">
-                      Rp {dataPinj.totals.jasaBulanan.toLocaleString('id-ID')}
+                    <td className="py-3 px-3 text-right whitespace-nowrap">
+                      <span className="text-emerald-800">
+                        Rp {totalSudahPokok.toLocaleString('id-ID')}
+                      </span>
+                      <span className="text-slate-500 mx-1">/</span>
+                      <span>Rp {totalTargetPokok.toLocaleString('id-ID')}</span>
+                    </td>
+                    <td className="py-3 px-3 text-right whitespace-nowrap">
+                      <span className="text-emerald-800">
+                        Rp {totalSudahJasa.toLocaleString('id-ID')}
+                      </span>
+                      <span className="text-slate-500 mx-1">/</span>
+                      <span className="text-blue-900">
+                        Rp {totalTargetJasa.toLocaleString('id-ID')}
+                      </span>
                     </td>
                     <td />
-                    <td className="py-3 px-3 text-right text-amber-900">
+                    <td className="py-3 px-3 text-right text-amber-900 whitespace-nowrap">
                       Rp {dataPinj.totals.sisaPokok.toLocaleString('id-ID')}
                     </td>
                     <td colSpan={2} />
@@ -1335,7 +1620,7 @@ export default function TabPinjaman({
             />
           </div>
 
-          {/* TABEL 2: RIWAYAT BAYAR HUTANG (MERAH HANYA DI KOLOM JASA) */}
+          {/* TABEL 2: RIWAYAT BAYAR HUTANG (+ TOTAL ANGSURAN MASUK PER BULAN / GLOBAL) */}
           <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-x-auto">
             <div className="p-4 bg-amber-700 text-white flex flex-wrap justify-between items-center gap-3">
               <h3 className="font-bold text-sm uppercase tracking-wider flex items-center gap-2">
@@ -1343,6 +1628,52 @@ export default function TabPinjaman({
                 {loadingAngs && <Loader2 className="w-4 h-4 animate-spin text-amber-200" />}
               </h3>
               <div className="flex flex-wrap items-center gap-2">
+                {/* TOGGLE PER BULAN / GLOBAL */}
+                <div className="inline-flex rounded-lg border border-amber-500 bg-amber-800 p-0.5 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModeAngs('BULANAN')
+                      setPageAngs(1)
+                    }}
+                    className={`px-2.5 py-1 rounded-md transition ${
+                      modeAngs === 'BULANAN'
+                        ? 'bg-white text-amber-900 shadow-sm'
+                        : 'text-amber-100 hover:text-white'
+                    }`}
+                  >
+                    Per Bulan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModeAngs('GLOBAL')
+                      setPageAngs(1)
+                    }}
+                    className={`px-2.5 py-1 rounded-md transition ${
+                      modeAngs === 'GLOBAL'
+                        ? 'bg-white text-amber-900 shadow-sm'
+                        : 'text-amber-100 hover:text-white'
+                    }`}
+                  >
+                    Global
+                  </button>
+                </div>
+
+                {modeAngs === 'BULANAN' && (
+                  <input
+                    type="month"
+                    value={bulanAngs}
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        setBulanAngs(e.target.value)
+                        setPageAngs(1)
+                      }
+                    }}
+                    className="bg-amber-800 border border-amber-500 text-white rounded-lg px-2 py-1.5 text-xs font-mono"
+                  />
+                )}
+
                 <select
                   value={sortAngs}
                   onChange={(e) => {
@@ -1355,26 +1686,6 @@ export default function TabPinjaman({
                   <option value="terlama" className="bg-white text-slate-800">Terlama Masuk</option>
                   <option value="noAnggota" className="bg-white text-slate-800">Urut No Anggota</option>
                 </select>
-                <input
-                  type="month"
-                  value={bulanAngs}
-                  onChange={(e) => {
-                    setBulanAngs(e.target.value)
-                    setPageAngs(1)
-                  }}
-                  className="bg-amber-800 border border-amber-600 text-white rounded-lg px-2 py-1.5 text-xs font-mono"
-                />
-                {bulanAngs && (
-                  <button
-                    onClick={() => {
-                      setBulanAngs('')
-                      setPageAngs(1)
-                    }}
-                    className="text-xs bg-red-600 px-2 py-1 rounded font-bold"
-                  >
-                    X
-                  </button>
-                )}
                 <select
                   value={resortAngs}
                   onChange={(e) => {
@@ -1404,6 +1715,51 @@ export default function TabPinjaman({
               </div>
             </div>
 
+            {/* RINGKASAN TOTAL ANGSURAN YANG SUDAH MASUK (PER BULAN / GLOBAL) */}
+            <div className="p-3.5 bg-amber-50/50 border-b border-amber-200 grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="bg-emerald-50 border-2 border-emerald-300 rounded-xl p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold uppercase text-emerald-900 flex items-center gap-1">
+                    <Wallet className="w-3.5 h-3.5 text-emerald-700" />
+                    Total Angsuran Masuk
+                  </span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-200 text-emerald-950">
+                    {modeAngs === 'BULANAN' ? labelBulanAngs : 'Global (Semua Waktu)'}
+                  </span>
+                </div>
+                <p className="text-lg md:text-xl font-extrabold text-emerald-700 font-mono mt-1">
+                  Rp {(dataAngs?.totals?.totalAngsuranMasuk ?? 0).toLocaleString('id-ID')}
+                </p>
+                <span className="text-[11px] text-emerald-800/80">
+                  {dataAngs?.total ?? 0} pembayaran masuk{resortAngs ? ` • ${resortAngs}` : ' • Semua Resort'}
+                </span>
+              </div>
+
+              <div className="bg-white border border-amber-200 rounded-xl p-3.5">
+                <span className="text-[11px] font-extrabold uppercase text-amber-900 block">
+                  Total Pokok Masuk ({modeAngs === 'BULANAN' ? labelBulanAngs : 'Global'})
+                </span>
+                <p className="text-lg md:text-xl font-extrabold text-amber-800 font-mono mt-1">
+                  Rp {(dataAngs?.totals?.totalPokokMasuk ?? 0).toLocaleString('id-ID')}
+                </p>
+                <span className="text-[11px] text-slate-500">
+                  Akumulasi setoran pokok pinjaman
+                </span>
+              </div>
+
+              <div className="bg-white border border-blue-200 rounded-xl p-3.5">
+                <span className="text-[11px] font-extrabold uppercase text-blue-900 block">
+                  Total Jasa Masuk ({modeAngs === 'BULANAN' ? labelBulanAngs : 'Global'})
+                </span>
+                <p className="text-lg md:text-xl font-extrabold text-blue-800 font-mono mt-1">
+                  Rp {(dataAngs?.totals?.totalJasaMasuk ?? 0).toLocaleString('id-ID')}
+                </p>
+                <span className="text-[11px] text-slate-500">
+                  Akumulasi setoran jasa / bunga pinjaman
+                </span>
+              </div>
+            </div>
+
             <table className="w-full text-left border-collapse text-sm">
               <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
                 <tr>
@@ -1420,7 +1776,7 @@ export default function TabPinjaman({
                 {!dataAngs || dataAngs.rows.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="py-8 text-center text-slate-400">
-                      Tidak ada riwayat angsuran.
+                      Tidak ada riwayat angsuran pada periode ini.
                     </td>
                   </tr>
                 ) : (
@@ -1469,6 +1825,24 @@ export default function TabPinjaman({
                       </tr>
                     )
                   })
+                )}
+
+                {dataAngs && dataAngs.rows.length > 0 && (
+                  <tr className="bg-amber-100/80 font-extrabold text-slate-900 border-t-2 border-amber-400 text-xs font-mono">
+                    <td colSpan={3} className="py-3 px-4 text-right uppercase font-sans">
+                      Total Angsuran Masuk ({modeAngs === 'BULANAN' ? labelBulanAngs : 'Global'}):
+                    </td>
+                    <td className="py-3 px-3 text-right text-amber-900 whitespace-nowrap">
+                      Rp {(dataAngs.totals?.totalPokokMasuk ?? 0).toLocaleString('id-ID')}
+                    </td>
+                    <td className="py-3 px-3 text-right text-blue-900 whitespace-nowrap">
+                      Rp {(dataAngs.totals?.totalJasaMasuk ?? 0).toLocaleString('id-ID')}
+                    </td>
+                    <td className="py-3 px-3 text-right text-emerald-800 whitespace-nowrap">
+                      Rp {(dataAngs.totals?.totalAngsuranMasuk ?? 0).toLocaleString('id-ID')}
+                    </td>
+                    <td />
+                  </tr>
                 )}
               </tbody>
             </table>
@@ -1713,7 +2087,6 @@ export default function TabPinjaman({
                   : 'Apakah Anda yakin akan menyimpan pembayaran angsuran dengan rincian berikut?'}
               </p>
 
-              {/* Pemberitahuan Jasa Lunas di Modal Verifikasi */}
               {konfirmasiModal.tipe === 'ANGSURAN' && konfirmasiModal.jasaSudahLunas && (
                 <div
                   className={`rounded-xl p-3 text-xs border flex items-start gap-2 ${
@@ -1924,7 +2297,6 @@ export default function TabPinjaman({
               </div>
             </div>
 
-            {/* BANNER PEMBERITAHUAN JASA SUDAH LUNAS DI KARTU ANGSURAN */}
             {!loadingKartu && infoJasaKartu?.jasaSudahLunas && (
               <div className="mb-4 bg-emerald-100 border-2 border-emerald-500 text-emerald-900 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-extrabold flex items-center gap-2">
@@ -2031,10 +2403,10 @@ export default function TabPinjaman({
                           (tglBayar.getFullYear() - tglPencairan.getFullYear()) * 12 +
                           (tglBayar.getMonth() - tglPencairan.getMonth())
                         if (tglBayar.getDate() < tglPencairan.getDate()) blnDiff -= 1
-                        const bulanTarget = Math.min(Math.max(1, blnDiff), kartuModal.tenorBulan)
+                        const bulanTargetIdx = Math.min(Math.max(1, blnDiff), kartuModal.tenorBulan)
 
-                        const tungJasa = targetJasaBulanan * bulanTarget - runningJasaPaid
-                        const tungPokok = targetPokokBulanan * bulanTarget - runningPokokPaid
+                        const tungJasa = targetJasaBulanan * bulanTargetIdx - runningJasaPaid
+                        const tungPokok = targetPokokBulanan * bulanTargetIdx - runningPokokPaid
                         const dispJasa = kartuModal.status === 'Lunas' || tungJasa <= 0 ? 0 : tungJasa
                         const dispPokok = kartuModal.status === 'Lunas' || tungPokok <= 0 ? 0 : tungPokok
 
